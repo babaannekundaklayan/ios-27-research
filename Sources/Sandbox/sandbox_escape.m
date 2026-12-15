@@ -1,10 +1,15 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <stdlib.h>
-#include <stdint.h>
-#include <stdbool.h>
+
+#if __has_include(<xpc/xpc.h>)
 #include <xpc/xpc.h>
-#include "sandbox_escape.h"
+#else
+typedef void *xpc_object_t;
+extern xpc_object_t xpc_string_create(const char *string);
+#endif
+
+#include "worse_query.h"
 #include "SymlinkManager.h"
 #include "fsgetpath.h"
 #include "AppGroupManager.h"
@@ -17,7 +22,6 @@ typedef void (*container_query_set_part_fn)(void *, uint64_t);
 typedef void *(*container_query_get_single_result_fn)(void *);
 typedef void (*container_query_free_fn)(void *);
 typedef char *(*container_copy_sandbox_token_fn)(void *);
-typedef int (*sandbox_extension_release_fn)(int64_t);
 
 static container_query_create_fn query_create;
 static container_query_set_class_fn query_set_class;
@@ -28,14 +32,12 @@ static container_query_get_single_result_fn query_get_single_result;
 static container_query_free_fn query_free;
 static container_copy_sandbox_token_fn copy_sandbox_token;
 
-static NSString *sCurrentGroup = @"group.cc.forcequit.worse-query";
+static NSString *_currentGroup = nil;
 
-int64_t se_init(const char *target_path) {
-    (void)target_path;
-
+int64_t se_init(void) {
     void *mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
     if (!mgr) return -1;
-
+    
     query_create = (container_query_create_fn)dlsym(mgr, "container_query_create");
     query_set_class = (container_query_set_class_fn)dlsym(mgr, "container_query_set_class");
     query_set_group_identifiers = (container_query_set_identifiers_fn)dlsym(mgr, "container_query_set_group_identifiers");
@@ -44,95 +46,90 @@ int64_t se_init(const char *target_path) {
     query_get_single_result = (container_query_get_single_result_fn)dlsym(mgr, "container_query_get_single_result");
     query_free = (container_query_free_fn)dlsym(mgr, "container_query_free");
     copy_sandbox_token = (container_copy_sandbox_token_fn)dlsym(mgr, "container_copy_sandbox_token");
-
-    if (!query_create || !query_set_class || !query_set_group_identifiers ||
-        !query_set_flags || !query_set_part || !query_get_single_result ||
+    
+    if (!query_create || !query_set_class || !query_set_group_identifiers || 
+        !query_set_flags || !query_set_part || !query_get_single_result || 
         !query_free || !copy_sandbox_token) {
         dlclose(mgr);
         return -1;
     }
-
+    
     void *query = query_create();
     if (!query) {
         dlclose(mgr);
         return -1;
     }
-
-    xpc_object_t identifier = xpc_string_create(sCurrentGroup.UTF8String);
+    
+    xpc_object_t identifier = xpc_string_create("group.cc.forcequit.worse-query");
     query_set_group_identifiers(query, identifier);
     query_set_class(query, 7);
     query_set_part(query, 3);
     query_set_flags(query, 0x0000008000000000ULL);
-
+    
     void *result = query_get_single_result(query);
     if (!result) {
         query_free(query);
         dlclose(mgr);
         return -1;
     }
-
+    
     char *token = copy_sandbox_token(result);
-    int64_t handle = (int64_t)(intptr_t)result;
-
+    int64_t handle = (int64_t)(intptr_t)query_get_single_result(query);
+    
     query_free(query);
-    if (token) free(token);
+    free(token);
     dlclose(mgr);
-
+    
     return handle;
-}
-
-void se_release(int64_t handle) {
-    if (handle < 0) return;
-    sandbox_extension_release_fn release_extension =
-        (sandbox_extension_release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release");
-    if (release_extension) {
-        release_extension(handle);
-    }
 }
 
 bool se_create_symlink(const char *target_path, const char *link_path) {
     if (!target_path || !link_path) return false;
-
-    AppGroupManager *manager = [AppGroupManager managerWithGroup:sCurrentGroup];
+    
+    AppGroupManager *manager = [AppGroupManager managerWithGroup:@"group.cc.forcequit.worse-query"];
     if (!manager) return false;
-
-    NSString *linkNS = [NSString stringWithUTF8String:link_path];
-    NSString *targetNS = [NSString stringWithUTF8String:target_path];
-    if (!linkNS || !targetNS) return false;
-
-    return [manager createSymbolicLinkAtPath:linkNS
-                       withDestinationPath:targetNS
-                                     error:nil];
+    
+    BOOL success = [[manager class] createSymbolicLinkAtPath:@(link_path)
+                                       withDestinationPath:@(target_path)
+                                                     error:nil];
+    
+    return success;
 }
 
 bool se_remove_symlink(const char *link_path) {
     if (!link_path) return false;
-
-    AppGroupManager *manager = [AppGroupManager managerWithGroup:sCurrentGroup];
+    
+    AppGroupManager *manager = [AppGroupManager managerWithGroup:@"group.cc.forcequit.worse-query"];
     if (!manager) return false;
-
-    NSString *linkNS = [NSString stringWithUTF8String:link_path];
-    if (!linkNS) return false;
-
+    
     NSError *error = nil;
-    BOOL removed = [manager removeItemAtPath:linkNS error:&error];
-    return removed || (error != nil && error.code == NSFileNoSuchFileError);
+    BOOL exists = [[manager class] removeItemAtPath:@(link_path) error:&error];
+    
+    return !exists || (error.code == NSFileNoSuchFileError);
 }
 
 const char *se_get_group(void) {
-    return sCurrentGroup ? sCurrentGroup.UTF8String : NULL;
+    if (_currentGroup) return _currentGroup.UTF8String;
+    return NULL;
 }
 
 bool se_set_group(const char *group_id) {
     if (!group_id || group_id[0] == '\0') return false;
-
-    NSString *newGroupId = [NSString stringWithUTF8String:group_id];
-    if (!newGroupId) return false;
-
-    AppGroupManager *manager = [AppGroupManager managerWithGroup:sCurrentGroup];
+    
+    NSString *current = _currentGroup ? _currentGroup : @"group.cc.forcequit.worse-query";
+    AppGroupManager *manager = [AppGroupManager managerWithGroup:current];
     if (!manager) return false;
-
-    if (![manager setCurrentGroup:newGroupId]) return false;
-    sCurrentGroup = newGroupId;
+    
+    NSString *newGroupId = [NSString stringWithUTF8String:group_id];
+    [[manager class] setCurrentGroup:newGroupId];
+    _currentGroup = newGroupId;
+    
     return true;
+}
+
+void worse_query_release(int64_t handle) {
+    if (handle < 0) return;
+    int (*release_extension)(int64_t) = 
+        (int (*)(int64_t))dlsym(RTLD_DEFAULT, "sandbox_extension_release");
+    if (release_extension) release_extension(handle);
 }
