@@ -1,12 +1,13 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
-#include <stdbool.h>
-#include <stdint.h>
 #include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
 #include <xpc/xpc.h>
-#import "SymlinkManager.h"
-#import "fsgetpath.h"
-#import "AppGroupManager.h"
+#include "worse_query.h"
+#include "SymlinkManager.h"
+#include "fsgetpath.h"
+#include "AppGroupManager.h"
 
 typedef void *(*container_query_create_fn)(void);
 typedef void (*container_query_set_class_fn)(void *, uint64_t);
@@ -26,7 +27,8 @@ static container_query_set_part_fn query_set_part;
 static container_query_get_single_result_fn query_get_single_result;
 static container_query_free_fn query_free;
 static container_copy_sandbox_token_fn copy_sandbox_token;
-static NSString *gCurrentGroup = @"group.cc.forcequit.worse-query";
+
+static NSString *sCurrentGroup = @"group.cc.forcequit.worse-query";
 
 int64_t se_init(void) {
     void *mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
@@ -54,7 +56,7 @@ int64_t se_init(void) {
         return -1;
     }
 
-    xpc_object_t identifier = xpc_string_create(gCurrentGroup.UTF8String);
+    xpc_object_t identifier = xpc_string_create(sCurrentGroup.UTF8String);
     query_set_group_identifiers(query, identifier);
     query_set_class(query, 7);
     query_set_part(query, 3);
@@ -71,7 +73,7 @@ int64_t se_init(void) {
     int64_t handle = (int64_t)(intptr_t)result;
 
     query_free(query);
-    free(token);
+    if (token) free(token);
     dlclose(mgr);
 
     return handle;
@@ -79,46 +81,48 @@ int64_t se_init(void) {
 
 bool se_create_symlink(const char *target_path, const char *link_path) {
     if (!target_path || !link_path) return false;
-    AppGroupManager *manager = [AppGroupManager managerWithGroup:gCurrentGroup];
+
+    AppGroupManager *manager = [AppGroupManager managerWithGroup:sCurrentGroup];
     if (!manager) return false;
 
     NSString *linkNS = [NSString stringWithUTF8String:link_path];
     NSString *targetNS = [NSString stringWithUTF8String:target_path];
     if (!linkNS || !targetNS) return false;
 
-    return [[AppGroupManager class] createSymbolicLinkAtPath:linkNS
-                                       withDestinationPath:targetNS
-                                                     error:nil] ? true : false;
+    return [manager createSymbolicLinkAtPath:linkNS
+                       withDestinationPath:targetNS
+                                     error:nil];
 }
 
 bool se_remove_symlink(const char *link_path) {
     if (!link_path) return false;
-    AppGroupManager *manager = [AppGroupManager managerWithGroup:gCurrentGroup];
+
+    AppGroupManager *manager = [AppGroupManager managerWithGroup:sCurrentGroup];
     if (!manager) return false;
 
     NSString *linkNS = [NSString stringWithUTF8String:link_path];
     if (!linkNS) return false;
 
     NSError *error = nil;
-    BOOL removed = [[AppGroupManager class] removeItemAtPath:linkNS error:&error];
-    return removed || (error && error.code == NSFileNoSuchFileError);
+    BOOL removed = [manager removeItemAtPath:linkNS error:&error];
+    return removed || (error != nil && error.code == NSFileNoSuchFileError);
 }
 
 const char *se_get_group(void) {
-    return gCurrentGroup ? gCurrentGroup.UTF8String : NULL;
+    return sCurrentGroup ? sCurrentGroup.UTF8String : NULL;
 }
 
 bool se_set_group(const char *group_id) {
     if (!group_id || group_id[0] == '\0') return false;
 
-    AppGroupManager *manager = [AppGroupManager managerWithGroup:gCurrentGroup];
-    if (!manager) return false;
-
     NSString *newGroupId = [NSString stringWithUTF8String:group_id];
     if (!newGroupId) return false;
 
-    gCurrentGroup = [newGroupId copy];
-    [[AppGroupManager class] setCurrentGroup:gCurrentGroup];
+    AppGroupManager *manager = [AppGroupManager managerWithGroup:sCurrentGroup];
+    if (!manager) return false;
+
+    [manager setCurrentGroup:newGroupId];
+    sCurrentGroup = newGroupId;
     return true;
 }
 
