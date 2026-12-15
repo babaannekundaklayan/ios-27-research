@@ -32,7 +32,8 @@ jobs:
             -archivePath build/iOSResearchInterface.xcarchive \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" \
+            OTHER_LDFLAGS="-framework IOKit"
 
       - name: Package IPA
         run: |
