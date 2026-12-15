@@ -5,21 +5,21 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef void (^CoreLogCallback)(NSString *message);
+typedef void (^CoreLogCallback)(NSString * _Nullable message);
 
 @interface CoreEngine : NSObject
 
-+ (instancetype)sharedEngine;
++ (instancetype _Nonnull)sharedEngine;
 
 - (BOOL)runFullChainWithBootstrapPath:(nullable NSString *)bootstrapTarPath
                          entitlements:(nullable NSString *)entitlementsXml
                           logCallback:(nullable CoreLogCallback)logCallback;
 
-- (BOOL)installTweakAtPath:(NSString *)dylibPath
+- (BOOL)installTweakAtPath:(NSString * _Nonnull)dylibPath
                  plistPath:(nullable NSString *)plistPath
                  targetPid:(pid_t)pid;
 
-- (BOOL)removeTweakNamed:(NSString *)tweakName;
+- (BOOL)removeTweakNamed:(NSString * _Nonnull)tweakName;
 - (void)shutdownAndCleanup;
 
 @end
