@@ -2,6 +2,8 @@
 #include <dlfcn.h>
 #include <stdlib.h>
 
+#pragma comment(lib, "IOKit")
+
 #if __has_include(<xpc/xpc.h>)
 #include <xpc/xpc.h>
 #else
@@ -139,4 +141,8 @@ void worse_query_release(int64_t handle) {
     int (*release_extension)(int64_t) = 
         (int (*)(int64_t))dlsym(RTLD_DEFAULT, "sandbox_extension_release");
     if (release_extension) release_extension(handle);
+}
+
+void se_release(int64_t handle) {
+    worse_query_release(handle);
 }
