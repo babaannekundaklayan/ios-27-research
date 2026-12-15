@@ -1,0 +1,27 @@
+#ifndef CoreEngine_h
+#define CoreEngine_h
+
+#import <Foundation/Foundation.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef void (^CoreLogCallback)(NSString *message);
+
+@interface CoreEngine : NSObject
+
++ (instancetype)sharedEngine;
+
+- (BOOL)runFullChainWithBootstrapPath:(nullable NSString *)bootstrapTarPath
+                         entitlements:(nullable NSString *)entitlementsXml
+                          logCallback:(nullable CoreLogCallback)logCallback;
+
+- (BOOL)installTweakAtPath:(NSString *)dylibPath
+                 plistPath:(nullable NSString *)plistPath
+                 targetPid:(pid_t)pid;
+
+- (BOOL)removeTweakNamed:(NSString *)tweakName;
+- (void)shutdownAndCleanup;
+
+@end
+
+#endif /* CoreEngine_h */

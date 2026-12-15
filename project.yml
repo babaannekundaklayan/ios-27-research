@@ -1,26 +1,31 @@
-name: SecResearchLab
+name: iOSResearchInterface
 options:
   bundleIdPrefix: com.research
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
 targets:
-  SecResearchLab:
+  iOSResearchInterface:
     type: application
     platform: iOS
     sources:
-      - path: Sources
+      - path: .
+        excludes:
+          - "**/*.h"
+          - "**/*.yml"
+          - "**/*.md"
+          - "**/bos 1/**"
+          - "**/.github/**"
+          - "**/build/**"
+    headers:
+      - path: .
+    info:
+      path: Info.plist
+    entitlements:
+      path: entitlements.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.research.secresearchlab
-        INFOPLIST_FILE: Info.plist
-        CODE_SIGN_ENTITLEMENTS: entitlements.plist
-        SWIFT_OBJC_BRIDGING_HEADER: Sources/App/SecResearchLab-Bridging-Header.h
+        PRODUCT_BUNDLE_IDENTIFIER: com.research.interface
+        SWIFT_OBJC_BRIDGING_HEADER: SwiftStore-Bridging-Header.h
         HEADER_SEARCH_PATHS:
-          - $(SRCROOT)/Sources/App
-          - $(SRCROOT)/Sources/F1OOB
-          - $(SRCROOT)/Sources/GPUSubmit
-          - $(SRCROOT)/Sources/WorseQuery
-    dependencies:
-      - sdk: IOKit.framework
-      - sdk: IOSurface.framework
-      - sdk: Metal.framework
+          - $(SRCROOT)
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
