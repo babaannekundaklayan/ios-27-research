@@ -27,4 +27,5 @@ targets:
           - $(SRCROOT)/Sources/KernelRW
           - $(SRCROOT)/Sources/Rootless
           - $(SRCROOT)/Sources/UI
+          - $(SRCROOT)/Sources/WorseQuery
         ENABLE_USER_SCRIPT_SANDBOXING: "NO"
