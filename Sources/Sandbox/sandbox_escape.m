@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <xpc/xpc.h>
+#include "sandbox_escape.h"
 #include "worse_query.h"
 #include "SymlinkManager.h"
 #include "fsgetpath.h"
@@ -30,7 +31,9 @@ static container_copy_sandbox_token_fn copy_sandbox_token;
 
 static NSString *sCurrentGroup = @"group.cc.forcequit.worse-query";
 
-int64_t se_init(void) {
+int64_t se_init(const char *target_path) {
+    (void)target_path;
+
     void *mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
     if (!mgr) return -1;
 
@@ -79,6 +82,15 @@ int64_t se_init(void) {
     return handle;
 }
 
+void se_release(int64_t handle) {
+    if (handle < 0) return;
+    sandbox_extension_release_fn release_extension =
+        (sandbox_extension_release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release");
+    if (release_extension) {
+        release_extension(handle);
+    }
+}
+
 bool se_create_symlink(const char *target_path, const char *link_path) {
     if (!target_path || !link_path) return false;
 
@@ -121,16 +133,7 @@ bool se_set_group(const char *group_id) {
     AppGroupManager *manager = [AppGroupManager managerWithGroup:sCurrentGroup];
     if (!manager) return false;
 
-    [manager setCurrentGroup:newGroupId];
+    if (![manager setCurrentGroup:newGroupId]) return false;
     sCurrentGroup = newGroupId;
     return true;
-}
-
-void worse_query_release(int64_t handle) {
-    if (handle < 0) return;
-    sandbox_extension_release_fn release_extension =
-        (sandbox_extension_release_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_release");
-    if (release_extension) {
-        release_extension(handle);
-    }
 }
