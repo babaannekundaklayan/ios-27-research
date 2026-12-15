@@ -9,7 +9,14 @@ typedef void *xpc_object_t;
 extern xpc_object_t xpc_string_create(const char *string);
 #endif
 
+#if __has_include("worse_query.h")
 #include "worse_query.h"
+#elif __has_include("WorseQuery/worse_query.h")
+#include "WorseQuery/worse_query.h"
+#else
+void worse_query_release(int64_t handle);
+#endif
+
 #include "SymlinkManager.h"
 #include "fsgetpath.h"
 #include "AppGroupManager.h"
