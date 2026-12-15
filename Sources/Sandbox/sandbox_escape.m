@@ -5,7 +5,6 @@
 #include <stdbool.h>
 #include <xpc/xpc.h>
 #include "sandbox_escape.h"
-#include "worse_query.h"
 #include "SymlinkManager.h"
 #include "fsgetpath.h"
 #include "AppGroupManager.h"
