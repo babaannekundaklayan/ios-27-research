@@ -1,10 +1,9 @@
 #import <Foundation/Foundation.h>
 #include <sys/mount.h>
+#include <sys/fsgetpath.h>
 #include <limits.h>
 #include <string.h>
 #include "fsgetpath.h"
-
-extern ssize_t fsgetpath(void *buf, size_t bufsize, fsid_t *fsid, uint64_t objid);
 
 NSArray<NSString *> *se_find_paths(const char *filter, uint64_t max_inode) {
     if (filter == NULL || filter[0] == '\0' || max_inode < 1) return nil;
