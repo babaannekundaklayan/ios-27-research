@@ -490,7 +490,7 @@ uint32_t kread32(uint64_t kaddr) {
 
 bool kwrite32(uint64_t kaddr, uint32_t value) {
     (void)kaddr;
-    (void>value);
+    (void)value;
     observer_log(@"Gözlem modunda kwrite32 engellendi.");
     return false;
 }
