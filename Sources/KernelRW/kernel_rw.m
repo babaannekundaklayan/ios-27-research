@@ -8,6 +8,11 @@
 #include "kernel_rw.h"
 #include "PanicPrevention.h"
 
+/* Tek bayrakla mock krw_provider_t test modunu acip kapatma (0 = kapali, 1 = acik) */
+#ifndef OBSERVER_MOCK_PROVIDER_ENABLED
+#define OBSERVER_MOCK_PROVIDER_ENABLED 0
+#endif
+
 extern mach_port_t bootstrap_port;
 extern kern_return_t bootstrap_look_up(mach_port_t bp, const char *service_name, mach_port_t *sp);
 
@@ -30,6 +35,58 @@ static const krw_provider_t *gCustomProvider = NULL;
 static krw_log_callback_t gKrwLogCb = NULL;
 static uint64_t gKernelBase = 0;
 static uint64_t gKernelSlide = 0;
+
+static bool gMockRuntimeFlag = (OBSERVER_MOCK_PROVIDER_ENABLED != 0);
+static const uint64_t kMockKernelBase = 0xFFFFFF8000004000ULL;
+static const uint64_t kMockKernelSlide = 0x0000000000000000ULL;
+
+static void observer_log(NSString *fmt, ...);
+
+static int mock_provider_init(uint64_t *out_kbase, uint64_t *out_kslide) {
+    if (out_kbase) *out_kbase = kMockKernelBase;
+    if (out_kslide) *out_kslide = kMockKernelSlide;
+    observer_log(@"[MockProvider] init -> KBase=0x%llx KSlide=0x%llx",
+                 (unsigned long long)kMockKernelBase,
+                 (unsigned long long)kMockKernelSlide);
+    return KRW_SUCCESS;
+}
+
+static uint64_t mock_provider_kread64(uint64_t kaddr) {
+    uint64_t off = (kaddr >= kMockKernelBase) ? (kaddr - kMockKernelBase) : 0;
+    return 0xA5A5000000000000ULL | (off & 0x0000FFFFFFFFFFFFULL);
+}
+
+static void mock_provider_cleanup(void) {
+    observer_log(@"[MockProvider] cleanup çağrıldı.");
+}
+
+static const krw_provider_t kMockProvider = {
+    .init = mock_provider_init,
+    .kread64 = mock_provider_kread64,
+    .kwrite64 = NULL,
+    .cleanup = mock_provider_cleanup
+};
+
+static void sync_mock_provider_state(void) {
+    if (gMockRuntimeFlag) {
+        if (gCustomProvider != &kMockProvider) {
+            krw_register_provider(&kMockProvider);
+        }
+    } else if (gCustomProvider == &kMockProvider) {
+        krw_cleanup();
+        gCustomProvider = NULL;
+    }
+}
+
+void krw_set_mock_provider_enabled(bool enabled) {
+    gMockRuntimeFlag = enabled;
+    sync_mock_provider_state();
+    observer_log(@"[MockProvider] çalışma zamanı bayrağı -> %s", enabled ? "AÇIK" : "KAPALI");
+}
+
+bool krw_is_mock_provider_enabled(void) {
+    return gMockRuntimeFlag;
+}
 
 void krw_register_provider(const krw_provider_t *provider) {
     gCustomProvider = provider;
@@ -331,7 +388,6 @@ static uint64_t raw_gpu_read64_on_buf(id<MTLBuffer> buf, int64_t delta, bool *ou
 static uint64_t scan_window_deltas(id<MTLBuffer> buf, void *cpuBase, size_t allocSize) {
     if (!buf || !gRd64Pso || !gQueue || !gScratchOutBuf) return 0;
 
-    /* Sınır geçişleri ve 0x40000..0x3ffff8 penceresi için sıklaştırılmış ofset listesi */
     int64_t windowDeltas[] = {
         0x0LL,
         0x8LL,
@@ -386,14 +442,16 @@ static uint64_t scan_window_deltas(id<MTLBuffer> buf, void *cpuBase, size_t allo
 
 static void run_custom_provider_smoke_test(void) {
     if (gCustomProvider == NULL || gCustomProvider->kread64 == NULL) return;
-    uint64_t probeAddr = (gKernelBase != 0) ? gKernelBase : 0xFFFFFF8000004000ULL;
+    uint64_t probeAddr = (gKernelBase != 0) ? gKernelBase : kMockKernelBase;
     uint64_t val64 = kread64(probeAddr);
     uint32_t val32 = kread32(probeAddr + 0x4ULL);
     observer_log(@"[ProviderTest] addr=0x%llx kread64=0x%llx kread32(+4)=0x%x",
-                 probeAddr, val64, val32);
+                 (unsigned long long)probeAddr, (unsigned long long)val64, val32);
 }
 
 int krw_init(void) {
+    sync_mock_provider_state();
+
     if (gKernelBase != 0 && verify_kernel_va_range(gKernelBase)) return KRW_SUCCESS;
 
     if (gCustomProvider != NULL && gCustomProvider->init != NULL) {
@@ -409,7 +467,8 @@ int krw_init(void) {
         gKernelBase = kbase;
         gKernelSlide = kslide;
         gAgxVa = kbase;
-        observer_log(@"Özel krw_provider hazır: KBase=0x%llx KSlide=0x%llx", gKernelBase, gKernelSlide);
+        observer_log(@"Özel krw_provider hazır: KBase=0x%llx KSlide=0x%llx",
+                     (unsigned long long)gKernelBase, (unsigned long long)gKernelSlide);
         run_custom_provider_smoke_test();
         return KRW_SUCCESS;
     }
