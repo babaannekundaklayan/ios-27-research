@@ -1,4 +1,4 @@
-code = r"""import SwiftUI
+swift_code = r"""import SwiftUI
 import UIKit
 import Darwin
 
@@ -987,8 +987,14 @@ struct OutlineButtonStyle: ButtonStyle {
 }
 """
 
-with open("pure_ContentView.swift", "w", encoding="utf-8") as f:
-    f.write(code.strip() + "\n")
+with open("ContentView.swift", "w", encoding="utf-8") as f:
+    f.write(swift_code.lstrip() + "\n")
 
-print("Saved pure_ContentView.swift, bytes:", len(open("pure_ContentView.swift", "rb").read()))
+with open("ContentView.swift", "r", encoding="utf-8") as f:
+    lines = f.readlines()
+
+print("Line count:", len(lines), "First line:", lines[0].strip(), "Last line:", lines[-1].strip())
+assert lines[0].startswith("import SwiftUI")
+assert not any("with open(" in line for line in lines)
+assert not any("code = r" in line for line in lines)
 
