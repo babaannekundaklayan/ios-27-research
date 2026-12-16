@@ -97,33 +97,9 @@ static NSString *normal_xml(void) {
            "</dict></plist>\n";
 }
 
-static NSString *build_bpr_xml(int64_t bytesPerRow) {
-    return [NSString stringWithFormat:
-            @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-            "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-            "<plist version=\"1.0\"><dict>"
-            "<key>IOSurfaceWidth</key><integer>64</integer>"
-            "<key>IOSurfaceHeight</key><integer>64</integer>"
-            "<key>IOSurfaceBytesPerElement</key><integer>4</integer>"
-            "<key>IOSurfacePixelFormat</key><integer>1111970369</integer>"
-            "<key>IOSurfacePlaneSize</key><integer>65536</integer>"
-            "<key>IOSurfaceAllocSize</key><integer>65536</integer>"
-            "<key>IOSurfaceSliceCount</key><integer>4</integer>"
-            "<key>IOSurfacePlaneInfo</key><array><dict>"
-            "<key>IOSurfacePlaneWidth</key><integer>64</integer>"
-            "<key>IOSurfacePlaneHeight</key><integer>64</integer>"
-            "<key>IOSurfacePlaneBytesPerElement</key><integer>4</integer>"
-            "<key>IOSurfacePlaneBytesPerRow</key><integer>%lld</integer>"
-            "<key>IOSurfacePlaneSize</key><integer>65536</integer>"
-            "<key>IOSurfacePlaneDataRegionBytesPerSlice</key><integer>16384</integer>"
-            "<key>IOSurfacePlaneHeaderRegionBytesPerSlice</key><integer>1073741824</integer>"
-            "</dict></array></dict></plist>\n",
-            (long long)bytesPerRow];
-}
-
 static NSString *build_bpr_xml_variant(int64_t bytesPerRow, int variantMode) {
     if (variantMode == 0) {
+        /* IOSurfaceAllocSize çıkarıldı; yalnızca IOSurfaceBytesPerRow test ediliyor */
         return [NSString stringWithFormat:
                 @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                 "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
@@ -134,34 +110,11 @@ static NSString *build_bpr_xml_variant(int64_t bytesPerRow, int variantMode) {
                 "<key>IOSurfaceBytesPerElement</key><integer>4</integer>"
                 "<key>IOSurfacePixelFormat</key><integer>1111970369</integer>"
                 "<key>IOSurfaceBytesPerRow</key><integer>%lld</integer>"
-                "<key>IOSurfaceAllocSize</key><integer>65536</integer>"
                 "</dict></plist>\n",
                 (long long)bytesPerRow];
     }
 
-    if (variantMode == 1) {
-        return [NSString stringWithFormat:
-                @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-                "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-                "<plist version=\"1.0\"><dict>"
-                "<key>IOSurfaceWidth</key><integer>64</integer>"
-                "<key>IOSurfaceHeight</key><integer>64</integer>"
-                "<key>IOSurfaceBytesPerElement</key><integer>4</integer>"
-                "<key>IOSurfacePixelFormat</key><integer>1111970369</integer>"
-                "<key>IOSurfaceAllocSize</key><integer>65536</integer>"
-                "<key>IOSurfaceSliceCount</key><integer>4</integer>"
-                "<key>IOSurfacePlaneInfo</key><array><dict>"
-                "<key>IOSurfacePlaneWidth</key><integer>64</integer>"
-                "<key>IOSurfacePlaneHeight</key><integer>64</integer>"
-                "<key>IOSurfacePlaneBytesPerElement</key><integer>4</integer>"
-                "<key>IOSurfacePlaneBytesPerRow</key><integer>%lld</integer>"
-                "<key>IOSurfacePlaneSize</key><integer>65536</integer>"
-                "</dict></array></dict></plist>\n",
-                (long long)bytesPerRow];
-    }
-
-    return build_bpr_xml(bytesPerRow);
+    return normal_xml();
 }
 
 static uint32_t create_surface(io_connect_t conn, NSString *xml, kern_return_t *out_kr) {
