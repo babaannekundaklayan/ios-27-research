@@ -6,7 +6,6 @@
 #include <sys/sysctl.h>
 #include <sys/stat.h>
 #include <mach/mach.h>
-#include <dlfcn.h>
 
 #import "sandbox_escape.h"
 #import "kernel_rw.h"
@@ -80,12 +79,13 @@
     [self emitLog:logCallback format:@"[Gözlem/0] Cihaz=%@ | Build=%@ | Darwin=%@ | PID=%d | UID=%d | RSS=%llu MB",
           machine, osBuild, osRelease, getpid(), getuid(), rssMB];
 
-    NSDictionary * (*fn_id)(void) = (NSDictionary *(*)(void))dlsym(RTLD_DEFAULT, "hd_identity");
-    if (fn_id) {
-        NSDictionary *ident = fn_id();
+    NSDictionary *ident = hd_identity();
+    if (ident) {
         [self emitLog:logCallback format:@"[Gözlem/Identity] machine=%@ os=%@ build=%@ bundle=%@ pid=%@ uid=%@",
               ident[@"machine"] ?: @"?", ident[@"os"] ?: @"?", ident[@"build"] ?: @"?",
               ident[@"bundleID"] ?: @"?", ident[@"pid"] ?: @"?", ident[@"uid"] ?: @"?"];
+    } else {
+        [self emitLog:logCallback format:@"[Gözlem/Identity] hd_identity=nil"];
     }
 }
 
@@ -102,9 +102,6 @@
         @"/private/preboot"
     ];
 
-    NSDictionary * (*fn_status)(NSString *) =
-        (NSDictionary *(*)(NSString *))dlsym(RTLD_DEFAULT, "hd_status");
-
     for (NSString *nsPath in paths) {
         if (nsPath.length == 0) continue;
         const char *p = nsPath.UTF8String;
@@ -119,17 +116,16 @@
         int stRet = stat(p, &st);
         int errSt = (stRet != 0) ? errno : 0;
 
-        NSString *hdSummary = @"hd_status=na";
-        if (fn_status) {
-            NSDictionary *stDict = fn_status(nsPath);
-            hdSummary = [NSString stringWithFormat:@"exists=%@ r=%@ w=%@ list=%@ cnt=%@ e=%@",
-                         stDict[@"exists"] ?: @"?",
-                         stDict[@"readable"] ?: @"?",
-                         stDict[@"writable"] ?: @"?",
-                         stDict[@"listable"] ?: @"?",
-                         stDict[@"entryCount"] ?: @"?",
-                         stDict[@"errnoValue"] ?: @"?"];
-        }
+        NSDictionary *stDict = hd_status(nsPath);
+        NSString *hdSummary = stDict
+            ? [NSString stringWithFormat:@"exists=%@ r=%@ w=%@ list=%@ cnt=%@ e=%@",
+                 stDict[@"exists"] ?: @"?",
+                 stDict[@"readable"] ?: @"?",
+                 stDict[@"writable"] ?: @"?",
+                 stDict[@"listable"] ?: @"?",
+                 stDict[@"entryCount"] ?: @"?",
+                 stDict[@"errnoValue"] ?: @"?"]
+            : @"hd_status=nil";
 
         [self emitLog:logCallback format:@"[Gözlem/Sandbox/%@] %s -> R=%d(e=%d) W=%d(e=%d) stat=%d(e=%d, mode=0%o) | %@",
               tag, p, accR, errR, accW, errW, stRet, errSt, (stRet == 0 ? st.st_mode : 0), hdSummary];
