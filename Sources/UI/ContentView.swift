@@ -1,4 +1,4 @@
-import SwiftUI
+code = r"""import SwiftUI
 import UIKit
 import Darwin
 
@@ -119,35 +119,44 @@ struct LogEntry: Identifiable {
     }
 }
 
+// MARK: - CoreEngine köprüsü (ambiguous shared() çözümleyicisi)
+
+@MainActor
+private func engineInstance() -> CoreEngine {
+    let cls: AnyClass = CoreEngine.self
+    let sel = NSSelectorFromString("shared")
+    if let unmanaged = (cls as AnyObject).perform(sel) {
+        return unmanaged.takeUnretainedValue() as! CoreEngine
+    }
+    return CoreEngine.shared()
+}
+
 // MARK: - Arka plan zincir yürütücüsü
-
-private func dispatchMainLog(_ message: String, _ onLog: @escaping @Sendable (String) -> Void) {
-    DispatchQueue.main.async {
-        onLog(message)
-    }
-}
-
-private func dispatchMainComplete(_ succeeded: Bool, _ onComplete: @escaping @Sendable (Bool) -> Void) {
-    DispatchQueue.main.async {
-        onComplete(succeeded)
-    }
-}
 
 private func executeChainWorker(
     bootstrapPath: String?,
     onLog: @escaping @Sendable (String) -> Void,
     onComplete: @escaping @Sendable (Bool) -> Void
 ) {
-    let callback: CoreLogCallback = { rawMessage in
-        guard let rawMessage = rawMessage, !rawMessage.isEmpty else { return }
-        dispatchMainLog(rawMessage, onLog)
+    DispatchQueue.main.async {
+        let engine = engineInstance()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let callback: CoreLogCallback = { rawMessage in
+                guard let rawMessage = rawMessage, !rawMessage.isEmpty else { return }
+                DispatchQueue.main.async {
+                    onLog(rawMessage)
+                }
+            }
+            let ok = engine.runFullChain(
+                withBootstrapPath: bootstrapPath,
+                entitlements: nil,
+                logCallback: callback
+            )
+            DispatchQueue.main.async {
+                onComplete(ok)
+            }
+        }
     }
-    let ok = CoreEngine.shared().runFullChain(
-        withBootstrapPath: bootstrapPath,
-        entitlements: nil,
-        logCallback: callback
-    )
-    dispatchMainComplete(ok, onComplete)
 }
 
 @MainActor
@@ -162,18 +171,14 @@ private final class ChainRunner: ObservableObject {
         guard !isRunning else { return }
         isRunning = true
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            executeChainWorker(
-                bootstrapPath: bootstrapPath,
-                onLog: onLog,
-                onComplete: { succeeded in
-                    DispatchQueue.main.async {
-                        self?.isRunning = false
-                        onComplete(succeeded)
-                    }
-                }
-            )
-        }
+        executeChainWorker(
+            bootstrapPath: bootstrapPath,
+            onLog: onLog,
+            onComplete: { [weak self] succeeded in
+                self?.isRunning = false
+                onComplete(succeeded)
+            }
+        )
     }
 }
 
@@ -629,7 +634,7 @@ struct ContentView: View {
         let dylib = dylibPath.trimmed
         let plist = plistPath.trimmed
         let plistArg: String? = plist.isEmpty ? nil : plist
-        let ok: Bool = CoreEngine.shared().installTweak(
+        let ok: Bool = engineInstance().installTweak(
             atPath: dylib,
             plistPath: plistArg,
             targetPid: pid
@@ -641,13 +646,13 @@ struct ContentView: View {
     private func removeTweak() {
         let name = tweakName.trimmed
         guard !name.isEmpty else { return }
-        let ok: Bool = CoreEngine.shared().removeTweakNamed(name)
+        let ok: Bool = engineInstance().removeTweakNamed(name)
         appendLog(ok ? "Tweak kaldırıldı: \(name)" : "Tweak kaldırılamadı.")
         UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .error)
     }
 
     private func cleanupState() {
-        CoreEngine.shared().shutdownAndCleanup()
+        engineInstance().shutdownAndCleanup()
         logs.removeAll()
         seenCount = 0
         phase = .idle
@@ -972,3 +977,10 @@ struct OutlineButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
+"""
+
+with open("ContentView.swift", "w", encoding="utf-8") as f:
+    f.write(code.strip() + "\n")
+
+print("Wrote fixed ContentView.swift, bytes:", len(open("ContentView.swift", "rb").read()))
+
