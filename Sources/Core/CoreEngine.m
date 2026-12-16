@@ -239,9 +239,3 @@
 
 @end
 ```[cite: 14, 15, 16, 18]
-
-### Kontrol Adımları
-1. `Sources/Core/CoreEngine.m` dosyasını yukarıdaki kodla güncelle ve derlemeyi çalıştır[cite: 18].
-2. Gözlem turunu tetikleyip `[Gözlem/Hotd0g/Connect]` ve `[Gözlem/Hotd0g/Grant]` satırlarını kontrol et[cite: 14, 15].
-
-Yeni log çıktısını paylaşırsan `hd_connect` / `hd_grant` sonucuna göre sıradaki adımı birlikte netleştirelim.
