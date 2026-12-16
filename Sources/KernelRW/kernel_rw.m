@@ -3,11 +3,13 @@
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
 #include <mach/mach.h>
-#include <servers/bootstrap.h>
 #include <stdarg.h>
 #include <string.h>
 #include "kernel_rw.h"
 #include "PanicPrevention.h"
+
+extern mach_port_t bootstrap_port;
+extern kern_return_t bootstrap_look_up(mach_port_t bp, const char *service_name, mach_port_t *sp);
 
 static io_connect_t gConn = 0;
 static io_connect_t gAgxConn = 0;
@@ -322,9 +324,7 @@ static void scan_wide_deltas(id<MTLBuffer> buf,
     }
 }
 
-/* Tüm olası giriş kapılarını yokla */
 static void probe_all_entry_gates(io_connect_t surfConn, uint32_t sid) {
-    /* 1) IOSurfaceRoot seçicileri 1..24 */
     uint32_t surfHits = 0;
     for (uint32_t s = 1; s <= 24; s++) {
         uint64_t inSc[2] = { (uint64_t)sid, 1 };
@@ -346,7 +346,6 @@ static void probe_all_entry_gates(io_connect_t surfConn, uint32_t sid) {
         }
     }
 
-    /* 2) AGX istemci tipleri (0..5) ve seçiciler (0..24) */
     const char *svcName = "none";
     for (uint32_t openType = 0; openType <= 5; openType++) {
         io_service_t agx = find_agx_service(&svcName);
@@ -382,7 +381,6 @@ static void probe_all_entry_gates(io_connect_t surfConn, uint32_t sid) {
         IOServiceClose(ac);
     }
 
-    /* 3) AGX sel=8 kritik opCode taraması (0x00..0xff) */
     uint32_t opHits = 0;
     for (uint32_t op = 0x00; op <= 0xff; op++) {
         if (op == 0x82) continue;
@@ -400,7 +398,6 @@ static void probe_all_entry_gates(io_connect_t surfConn, uint32_t sid) {
         }
     }
 
-    /* 4) Diğer IOKit servisleri */
     const char *otherClasses[] = {
         "AppleJPEGDriver",
         "IOMobileFramebuffer",
@@ -427,7 +424,6 @@ static void probe_all_entry_gates(io_connect_t surfConn, uint32_t sid) {
         }
     }
 
-    /* 5) Salt-okunur Mach bootstrap servis yoklaması */
     const char *machNames[] = {
         "com.apple.iohideventsystem",
         "com.apple.backboard.hid.services",
