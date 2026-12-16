@@ -1,17 +1,20 @@
-#ifndef SwiftStore_Bridging_Header_h
-#define SwiftStore_Bridging_Header_h
+#ifndef PerformanceOptimization_h
+#define PerformanceOptimization_h
 
-#import "CoreEngine.h"
-#import "PerformanceOptimization.h"
-#import "PanicPrevention.h"
-#import "kernel_rw.h"
-#import "IOKitRecon.h"
-#import "sandbox_escape.h"
-#import "RootCheck.h"
-#import "EntitlementManager.h"
-#import "RootfsManager.h"
-#import "BootstrapInjector.h"
-#import "FileSystemIntegration.h"
-#import "TweakInjector.h"
+#include <stdint.h>
+#include <stddef.h>
 
-#endif /* SwiftStore_Bridging_Header_h */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void po_reset_metrics(void);
+void po_begin_timer(const char *name);
+double po_end_timer_ms(const char *name);
+uint64_t po_get_resident_memory_bytes(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PerformanceOptimization_h */
