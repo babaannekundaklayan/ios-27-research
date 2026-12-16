@@ -12,6 +12,22 @@
 #import "PanicPrevention.h"
 #import "PerformanceOptimization.h"
 
+static __weak CoreEngine *gActiveCoreEngine = nil;
+static CoreLogCallback gActiveKrwLogCallback = nil;
+
+static void core_krw_log_bridge(const char *message) {
+    if (!message) return;
+    NSString *msg = [NSString stringWithUTF8String:message];
+    if (!msg) return;
+
+    CoreLogCallback cb = gActiveKrwLogCallback;
+    if (cb) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            cb(msg);
+        });
+    }
+}
+
 @interface CoreEngine ()
 @property (nonatomic, assign) int64_t sandboxHandle;
 @end
@@ -184,6 +200,11 @@
 
     po_begin_timer("obs_driver");
     [self emitLog:logCallback format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
+
+    gActiveCoreEngine = self;
+    gActiveKrwLogCallback = [logCallback copy];
+    krw_set_log_callback(core_krw_log_bridge);
+
     int krwRet = krw_init();
     double t2 = po_end_timer_ms("obs_driver");
 
@@ -227,6 +248,10 @@
 
 - (void)shutdownAndCleanup {
     krw_cleanup();
+    krw_set_log_callback(NULL);
+    gActiveKrwLogCallback = nil;
+    gActiveCoreEngine = nil;
+
     if (self.sandboxHandle >= 0) {
         se_release(self.sandboxHandle);
         self.sandboxHandle = -1;
