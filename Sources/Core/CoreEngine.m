@@ -1,6 +1,7 @@
 #import "CoreEngine.h"
 #include <unistd.h>
 #include <string.h>
+#include <errno.h>
 #include <sys/sysctl.h>
 #include <sys/stat.h>
 #include <mach/mach.h>
@@ -71,23 +72,35 @@
           machine, osBuild, osRelease, getpid(), getuid(), rssMB];
 }
 
-- (void)logSandboxProbe:(CoreLogCallback)logCallback {
-    const char *probePaths[] = {
-        "/var/mobile/Library/CallServices/Greetings/default/StartDisclosureWithTone.m4a",
-        "/var/mobile/Media/Downloads",
-        "/var/containers/Shared/SystemGroup",
-        "/private/preboot"
-    };
+- (void)logSandboxProbeWithTag:(NSString *)tag logCallback:(CoreLogCallback)logCallback {
+    NSString *homeDir = NSHomeDirectory() ?: @"";
+    NSString *tmpDir = NSTemporaryDirectory() ?: @"";
 
-    for (size_t i = 0; i < sizeof(probePaths) / sizeof(probePaths[0]); i++) {
-        const char *p = probePaths[i];
+    NSArray<NSString *> *paths = @[
+        homeDir,
+        tmpDir,
+        @"/var/mobile/Library/CallServices/Greetings/default/StartDisclosureWithTone.m4a",
+        @"/var/mobile/Media/Downloads",
+        @"/var/containers/Shared/SystemGroup",
+        @"/private/preboot"
+    ];
+
+    for (NSString *nsPath in paths) {
+        if (nsPath.length == 0) continue;
+        const char *p = nsPath.UTF8String;
         int accR = access(p, R_OK);
+        int errR = (accR != 0) ? errno : 0;
+
         int accW = access(p, W_OK);
+        int errW = (accW != 0) ? errno : 0;
+
         struct stat st;
+        memset(&st, 0, sizeof(st));
         int stRet = stat(p, &st);
-        [self emitLog:logCallback format:@"[Gözlem/Sandbox] %s -> R_OK=%d (errno=%d) W_OK=%d (errno=%d) stat=%d (mode=0%o)",
-              p, accR, (accR != 0 ? errno : 0), accW, (accW != 0 ? errno : 0),
-              stRet, (stRet == 0 ? st.st_mode : 0)];
+        int errSt = (stRet != 0) ? errno : 0;
+
+        [self emitLog:logCallback format:@"[Gözlem/Sandbox/%@] %s -> R=%d(e=%d) W=%d(e=%d) stat=%d(e=%d, mode=0%o)",
+              tag, p, accR, errR, accW, errW, stRet, errSt, (stRet == 0 ? st.st_mode : 0)];
     }
 }
 
@@ -103,15 +116,19 @@
     [self emitLog:logCallback format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif."];
     [self logSystemTelemetry:logCallback];
 
-    // --- Adım 1: Sandbox / Erişim Gözlemi ---
+    // --- Adım 1: Sandbox öncesi/sonrası erişim gözlemi ---
+    [self emitLog:logCallback format:@"[1/3] Sandbox öncesi erişim durumu ölçülüyor..."];
+    [self logSandboxProbeWithTag:@"pre" logCallback:logCallback];
+
     po_begin_timer("obs_sandbox");
-    [self emitLog:logCallback format:@"[1/3] Sandbox katmanı ve erişim sınırları gözlemleniyor..."];
     self.sandboxHandle = se_init("/var/mobile");
     double t1 = po_end_timer_ms("obs_sandbox");
     [self emitLog:logCallback format:@"[Gözlem/SE] se_init handle=%lld (%.2f ms).", self.sandboxHandle, t1];
-    [self logSandboxProbe:logCallback];
 
-    // --- Adım 2: IOSurface / AGX / Metal Gözlemi (Salt Okunur) ---
+    [self emitLog:logCallback format:@"[1/3] Sandbox sonrası erişim durumu ölçülüyor..."];
+    [self logSandboxProbeWithTag:@"post" logCallback:logCallback];
+
+    // --- Adım 2: IOSurface / AGX / Metal gözlemi (salt okunur) ---
     po_begin_timer("obs_driver");
     [self emitLog:logCallback format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
     int krwRet = krw_init();
@@ -131,12 +148,11 @@
         [self emitLog:logCallback format:@"[Gözlem/Read64] Geçerli KVA tabanı yakalanmadı; yazma veya proc_t taraması atlandı."];
     }
 
-    // --- Adım 3: Özet Telemetri ---
+    // --- Adım 3: Özet telemetri ---
     double tTotal = po_end_timer_ms("observer_total");
     uint64_t memMB = po_get_resident_memory_bytes() / (1024 * 1024);
     [self emitLog:logCallback format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
 
-    // Salt-okunur gözlem oturumu güvenli şekilde sonlandırılır
     [self shutdownAndCleanup];
     return YES;
 }
