@@ -211,6 +211,13 @@ static uint64_t agx_map_sid(uint32_t sid,
     return ga;
 }
 
+static kern_return_t query_connect_attr_stub(io_connect_t connect, const char *attr, uint64_t *val) {
+    (void)connect;
+    (void)attr;
+    if (val) *val = 0;
+    return KERN_NOT_SUPPORTED;
+}
+
 /* Alternatif kanal: IOMobileFramebuffer ve AppleJPEGDriver salt-okunur sorgulari */
 static void probe_alt_service_queries(void) {
     const char *svcNames[] = { "IOMobileFramebuffer", "AppleJPEGDriver" };
@@ -222,7 +229,7 @@ static void probe_alt_service_queries(void) {
         kern_return_t okr = IOServiceOpen(s, mach_task_self(), 0, &c);
         if (okr == KERN_SUCCESS && c) {
             uint64_t attrVal = 0;
-            kern_return_t akr = IOConnectGetAttr(c, "IOMFB_capability", &attrVal);
+            kern_return_t akr = query_connect_attr_stub(c, "IOMFB_capability", &attrVal);
             observer_log(@"[AltQuery:%s] GetAttr(IOMFB_capability) kr=0x%x val=0x%llx",
                          svcNames[i], akr, attrVal);
 
@@ -513,3 +520,6 @@ void krw_cleanup(void) {
     gKernelBase = 0;
     gKernelSlide = 0;
 }
+```[cite: 25]
+
+Bu sürümle dosyayı pushlayıp archive adımını tekrar çalıştırabilir, başka bir derleme hatası çıkarsa logu paylaşabilirsiniz.
