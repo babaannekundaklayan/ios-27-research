@@ -305,27 +305,49 @@ static uint64_t raw_gpu_read64(int64_t delta, bool *out_ok) {
 }
 
 static uint64_t observe_kva_candidates(void) {
+    const int64_t kStartDelta = 0x10000;
+    const int64_t kEndDelta   = 0x40000;
+    const int64_t kStep       = 0x8;
+    const uint32_t kMaxLoggedNonZero = 32;
+
     uint64_t samples = 0;
     uint64_t nonZeroSamples = 0;
+    uint32_t loggedNonZero = 0;
     uint64_t firstNonZeroDelta = 0;
     uint64_t firstNonZeroVal = 0;
+    uint64_t lastNonZeroDelta = 0;
+    uint64_t lastNonZeroVal = 0;
 
-    for (int64_t delta = 0x10000; delta < 0x20000; delta += 0x8) {
+    for (int64_t delta = kStartDelta; delta < kEndDelta; delta += kStep) {
         bool ok = false;
         uint64_t val = raw_gpu_read64(delta, &ok);
         if (!ok) {
-            observer_log(@"GPU okuma durdu (delta=0x%llx samples=%llu)", delta, samples);
+            observer_log(@"GPU okuma durdu (delta=0x%llx samples=%llu nonZero=%llu)",
+                         delta, samples, nonZeroSamples);
             break;
         }
         samples++;
+
+        uint64_t untagged = val | 0xFFFF000000000000ULL;
+
         if (val != 0) {
             if (nonZeroSamples == 0) {
                 firstNonZeroDelta = (uint64_t)delta;
                 firstNonZeroVal = val;
             }
+            lastNonZeroDelta = (uint64_t)delta;
+            lastNonZeroVal = val;
             nonZeroSamples++;
+
+            if (loggedNonZero < kMaxLoggedNonZero) {
+                loggedNonZero++;
+                observer_log(@"NonZero[%u/%llu] delta=0x%llx val=0x%llx untagged=0x%llx gpuDelta=0x%llx",
+                             loggedNonZero, nonZeroSamples,
+                             (uint64_t)delta, val, untagged,
+                             (uint64_t)(val - gRawGpuVa));
+            }
         }
-        uint64_t untagged = val | 0xFFFF000000000000ULL;
+
         if ((val & 0xFF00000000000000ULL) != 0 &&
             (untagged >= 0xFFFFFFE000000000ULL) &&
             (untagged < 0xFFFFFFFFFFFF0000ULL) &&
@@ -335,8 +357,12 @@ static uint64_t observe_kva_candidates(void) {
             return untagged - (uint64_t)delta;
         }
     }
-    observer_log(@"Tarama bitti; samples=%llu nonZero=%llu firstNonZeroDelta=0x%llx firstNonZeroVal=0x%llx",
-                 samples, nonZeroSamples, firstNonZeroDelta, firstNonZeroVal);
+
+    observer_log(@"Tarama bitti (0x%llx..0x%llx); samples=%llu nonZero=%llu logged=%u first=(0x%llx:0x%llx) last=(0x%llx:0x%llx)",
+                 (uint64_t)kStartDelta, (uint64_t)kEndDelta,
+                 samples, nonZeroSamples, loggedNonZero,
+                 firstNonZeroDelta, firstNonZeroVal,
+                 lastNonZeroDelta, lastNonZeroVal);
     return 0;
 }
 
