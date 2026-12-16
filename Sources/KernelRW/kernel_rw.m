@@ -53,7 +53,9 @@ static int mock_provider_init(uint64_t *out_kbase, uint64_t *out_kslide) {
 
 static uint64_t mock_provider_kread64(uint64_t kaddr) {
     uint64_t off = (kaddr >= kMockKernelBase) ? (kaddr - kMockKernelBase) : 0;
-    return 0xA5A5000000000000ULL | (off & 0x0000FFFFFFFFFFFFULL);
+    uint32_t lo32 = 0x11220000U | (uint32_t)(off & 0xFFFFU);
+    uint32_t hi32 = 0xAABB0000U | (uint32_t)((off >> 16) & 0xFFFFU);
+    return ((uint64_t)hi32 << 32) | (uint64_t)lo32;
 }
 
 static void mock_provider_cleanup(void) {
@@ -444,9 +446,13 @@ static void run_custom_provider_smoke_test(void) {
     if (gCustomProvider == NULL || gCustomProvider->kread64 == NULL) return;
     uint64_t probeAddr = (gKernelBase != 0) ? gKernelBase : kMockKernelBase;
     uint64_t val64 = kread64(probeAddr);
-    uint32_t val32 = kread32(probeAddr + 0x4ULL);
-    observer_log(@"[ProviderTest] addr=0x%llx kread64=0x%llx kread32(+4)=0x%x",
-                 (unsigned long long)probeAddr, (unsigned long long)val64, val32);
+    uint32_t val32_lo = kread32(probeAddr);
+    uint32_t val32_hi = kread32(probeAddr + 0x4ULL);
+    observer_log(@"[ProviderTest] addr=0x%llx kread64=0x%llx kread32(+0)=0x%x kread32(+4)=0x%x",
+                 (unsigned long long)probeAddr,
+                 (unsigned long long)val64,
+                 val32_lo,
+                 val32_hi);
 }
 
 int krw_init(void) {
