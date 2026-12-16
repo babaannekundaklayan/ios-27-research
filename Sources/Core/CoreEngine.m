@@ -5,7 +5,6 @@
 
 #import "sandbox_escape.h"
 #import "kernel_rw.h"
-#import "IOKitRecon.h"
 #import "RootCheck.h"
 #import "EntitlementManager.h"
 #import "PanicPrevention.h"
@@ -41,6 +40,10 @@ static NSString *const kDefaultEntitlementsPlist =
         instance.currentProcAddr = 0;
     });
     return instance;
+}
+
++ (instancetype)shared {
+    return [self sharedEngine];
 }
 
 - (void)emitLog:(CoreLogCallback)cb format:(NSString *)fmt, ... {
@@ -131,9 +134,6 @@ static NSString *const kDefaultEntitlementsPlist =
     if (krwRet != KRW_SUCCESS) {
         if (krwRet == KRW_ERR_NO_KVA_LEAK) {
             [self emitLog:logCallback format:@"HATA: Yalnızca GPUVA eşlendi, KVA sızıntısı yakalanamadı (kod=%d).", krwRet];
-            [IOKitRecon runSurfaceScanWithCallback:^(NSString *line) {
-                [self emitLog:logCallback format:@"%@", line];
-            }];
         } else {
             [self emitLog:logCallback format:@"HATA: krw_init başarısız (hata kodu=%d).", krwRet];
         }
