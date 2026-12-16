@@ -5,26 +5,31 @@
 #include "PanicPrevention.h"
 
 static pthread_mutex_t gKrwLock = PTHREAD_MUTEX_INITIALIZER;
-static const uint64_t kKernelMinVA = 0xFFFFFF8000000000ULL;
-static const uint64_t kMaxAgxDelta = 0x10000000ULL;
+static const uint64_t kKernelMinVA   = 0xFFFFFF8000000000ULL;
+static const int64_t  kMaxGpuWindow  = 0x400000LL; // GPUVA taşma tarama sınırı (4 MB)
+
+bool pp_validate_gpu_offset(int64_t delta) {
+    if ((delta & 0x7LL) != 0) {
+        return false;
+    }
+    if (delta < 0 || delta > kMaxGpuWindow) {
+        return false;
+    }
+    return true;
+}
 
 bool pp_validate_kernel_address(uint64_t kaddr) {
     if (kaddr < kKernelMinVA) {
         return false;
     }
 
-    // Require 8-byte alignment for 64-bit GPU OOB reads/writes
+    // 64-bit GPU OOB okuma/yazma için 8-byte hizalama zorunluluğu
     if ((kaddr & 0x7ULL) != 0) {
         return false;
     }
 
     uint64_t agx_va = krw_get_agx_va();
     if (agx_va == 0) {
-        return false;
-    }
-
-    int64_t delta = (int64_t)(kaddr - agx_va);
-    if (delta < 0 || (uint64_t)delta > kMaxAgxDelta) {
         return false;
     }
 
