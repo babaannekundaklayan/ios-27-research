@@ -54,7 +54,7 @@ static NSString *f1_xml(void) {
            "</dict></array></dict></plist>\n";
 }
 
-static uint32_t create_surface(io_connect_t conn, NSString *xml) {
+static uint32_t create_surface(io_connect_t conn, NSString *xml, kern_return_t *out_kr) {
     const char *xc = xml.UTF8String;
     size_t xlen = xc ? strlen(xc) + 1 : 0;
     if (!xc || xlen > 0x1000) return 0;
@@ -66,22 +66,47 @@ static uint32_t create_surface(io_connect_t conn, NSString *xml) {
 
     kern_return_t kr = IOConnectCallMethod(conn, 0, sc, 1, xc, xlen,
                                            NULL, NULL, info, &isz);
+    if (out_kr) *out_kr = kr;
     uint32_t sid = (kr == KERN_SUCCESS && isz >= 0x1c) ? *(uint32_t *)(info + 0x18) : 0;
     free(info);
     return sid;
 }
 
-static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span) {
+static io_service_t find_agx_service(void) {
+    const char *candidates[] = {
+        "AGXAcceleratorG14",   // iPhone 14 (A15 Bionic)
+        "AGXAcceleratorG15",   // iPhone 14 Pro / 15 (A16)
+        "AGXAccelerator",      // Genel AGX üst sınıfı
+        "AGXAcceleratorG14P"   // M1 Pro/Max fallback
+    };
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+        io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching(candidates[i]));
+        if (svc != 0) {
+            NSLog(@"[kernel_rw] AGX servisi bulundu: %s", candidates[i]);
+            return svc;
+        }
+    }
+    return 0;
+}
+
+static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, int *out_err) {
     *out_ac = 0;
     *out_span = 0;
 
-    io_service_t agx = IOServiceGetMatchingService(0, IOServiceMatching("AGXAcceleratorG14P"));
-    if (!agx) return 0;
+    io_service_t agx = find_agx_service();
+    if (!agx) {
+        if (out_err) *out_err = -20; // AGX servisi bulunamadı
+        return 0;
+    }
 
     io_connect_t ac = 0;
     kern_return_t kr = IOServiceOpen(agx, mach_task_self(), 1, &ac);
     IOObjectRelease(agx);
-    if (kr != KERN_SUCCESS) return 0;
+    if (kr != KERN_SUCCESS) {
+        NSLog(@"[kernel_rw] AGX IOServiceOpen hatası: 0x%x", kr);
+        if (out_err) *out_err = -21; // AGX IOServiceOpen sandbox/entitlement engeli
+        return 0;
+    }
 
     uint8_t *in = calloc(1, 0x100);
     uint8_t *out_buf = calloc(1, 0x1000);
@@ -89,6 +114,7 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span) 
         free(in);
         free(out_buf);
         IOServiceClose(ac);
+        if (out_err) *out_err = -22;
         return 0;
     }
 
@@ -105,7 +131,9 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span) 
     free(out_buf);
 
     if (kr != KERN_SUCCESS || ga == 0) {
+        NSLog(@"[kernel_rw] AGX selector 8 hatası: kr=0x%x ga=0x%llx", kr, ga);
         IOServiceClose(ac);
+        if (out_err) *out_err = -23; // Selector 8 (map buffer) başarısız
         return 0;
     }
 
@@ -159,30 +187,37 @@ int krw_init(void) {
     if (gAgxVa != 0 && gF1Buf != nil) return 0;
 
     io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching("IOSurfaceRoot"));
-    if (!svc) return -1;
+    if (!svc) return -10; // IOSurfaceRoot servisi bulunamadı
 
     kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 0, &gConn);
     IOObjectRelease(svc);
-    if (kr != KERN_SUCCESS) return -1;
+    if (kr != KERN_SUCCESS) return -11; // IOSurfaceRoot açılamadı
 
-    gCtrlSid = create_surface(gConn, normal_xml());
-    gF1Sid = create_surface(gConn, f1_xml());
-    if (!gF1Sid) {
+    kern_return_t surfKr = KERN_SUCCESS;
+    gCtrlSid = create_surface(gConn, normal_xml(), &surfKr);
+    if (!gCtrlSid) {
         krw_cleanup();
-        return -1;
+        return -12; // Normal IOSurface oluşturulamadı
+    }
+
+    gF1Sid = create_surface(gConn, f1_xml(), &surfKr);
+    if (!gF1Sid) {
+        NSLog(@"[kernel_rw] f1_xml create_surface hatası: 0x%x", surfKr);
+        krw_cleanup();
+        return -13; // F1 (sıkıştırılmış plane) IOSurface oluşturulamadı
     }
 
     gSurf = IOSurfaceLookup(gF1Sid);
     if (!gSurf) {
         krw_cleanup();
-        return -1;
+        return -14; // IOSurfaceLookup başarısız
     }
 
     void *base = IOSurfaceGetBaseAddress(gSurf);
     size_t alloc = IOSurfaceGetAllocSize(gSurf);
     if (!base || alloc < 0x10000) {
         krw_cleanup();
-        return -1;
+        return -15; // Base address NULL veya alloc boyutu yetersiz
     }
 
     gDev = MTLCreateSystemDefaultDevice();
@@ -194,13 +229,14 @@ int krw_init(void) {
 
     if (!gDev || !gQueue || !gF1Buf || !create_pipeline_states()) {
         krw_cleanup();
-        return -1;
+        return -16; // Metal cihazı veya compute pipeline oluşturulamadı
     }
 
-    gAgxVa = agx_map(gF1Sid, &gAgxConn, &gAgxSpan);
+    int agxErr = -17;
+    gAgxVa = agx_map(gF1Sid, &gAgxConn, &gAgxSpan, &agxErr);
     if (!gAgxVa) {
         krw_cleanup();
-        return -1;
+        return agxErr; // -20: servis yok, -21: open reddi, -23: selector 8 hatası
     }
 
     NSLog(@"[kernel_rw] initialized: F1Sid=%u base=%p alloc=0x%zx VA=0x%llx Span=0x%llx",
