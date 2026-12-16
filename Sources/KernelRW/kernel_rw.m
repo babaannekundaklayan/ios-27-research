@@ -2,6 +2,7 @@
 #import <IOKit/IOKitLib.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
+#include <stdarg.h>
 #include <string.h>
 #include "kernel_rw.h"
 #include "PanicPrevention.h"
@@ -21,11 +22,31 @@ static uint64_t gRawGpuVa = 0;
 static uint64_t gAgxSpan = 0;
 
 static const krw_provider_t *gCustomProvider = NULL;
+static krw_log_callback_t gKrwLogCb = NULL;
 static uint64_t gKernelBase = 0;
 static uint64_t gKernelSlide = 0;
 
 void krw_register_provider(const krw_provider_t *provider) {
     gCustomProvider = provider;
+}
+
+void krw_set_log_callback(krw_log_callback_t cb) {
+    gKrwLogCb = cb;
+}
+
+static void observer_log(NSString *fmt, ...) {
+    if (!fmt) return;
+    va_list args;
+    va_start(args, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
+    va_end(args);
+
+    NSLog(@"[ObserverKRW] %@", msg);
+    krw_log_callback_t cb = gKrwLogCb;
+    if (cb) {
+        NSString *tagged = [NSString stringWithFormat:@"[ObserverKRW] %@", msg];
+        cb(tagged.UTF8String);
+    }
 }
 
 uint64_t krw_get_kernel_base(void) {
@@ -164,7 +185,7 @@ static io_service_t find_agx_service(const char **out_name) {
         io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching(candidates[i]));
         if (svc != 0) {
             if (out_name) *out_name = candidates[i];
-            NSLog(@"[ObserverKRW] Eşleşen AGX servisi: %s", candidates[i]);
+            observer_log(@"Eşleşen AGX servisi: %s", candidates[i]);
             return svc;
         }
     }
@@ -179,7 +200,7 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
     const char *svcName = "none";
     io_service_t agx = find_agx_service(&svcName);
     if (!agx) {
-        NSLog(@"[ObserverKRW] AGX servisi bulunamadı (sid=%u)", sid);
+        observer_log(@"AGX servisi bulunamadı (sid=%u)", sid);
         if (out_err) *out_err = -20;
         return 0;
     }
@@ -188,7 +209,7 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
     kern_return_t kr = IOServiceOpen(agx, mach_task_self(), 1, &ac);
     IOObjectRelease(agx);
     if (kr != KERN_SUCCESS) {
-        NSLog(@"[ObserverKRW] IOServiceOpen(%s) başarısız: kr=0x%x", svcName, kr);
+        observer_log(@"IOServiceOpen(%s) başarısız: kr=0x%x", svcName, kr);
         if (out_err) *out_err = -21;
         return 0;
     }
@@ -215,8 +236,8 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
     free(in);
     free(out_buf);
 
-    NSLog(@"[ObserverKRW] AGX map yanıtı: svc=%s sel=8 kr=0x%x osz=0x%zx ga=0x%llx span=0x%llx",
-          svcName, kr, osz, ga, sp);
+    observer_log(@"AGX map yanıtı: svc=%s sel=8 kr=0x%x osz=0x%zx ga=0x%llx span=0x%llx",
+                 svcName, kr, osz, ga, sp);
 
     if (kr != KERN_SUCCESS || ga == 0) {
         IOServiceClose(ac);
@@ -244,7 +265,7 @@ static bool create_read_pipeline(void) {
     NSError *err = nil;
     id<MTLLibrary> lib = [gDev newLibraryWithSource:src options:nil error:&err];
     if (!lib) {
-        NSLog(@"[ObserverKRW] Metal library hatası: %@", err);
+        observer_log(@"Metal library hatası: %@", err);
         return false;
     }
 
@@ -293,7 +314,7 @@ static uint64_t observe_kva_candidates(void) {
         bool ok = false;
         uint64_t val = raw_gpu_read64(delta, &ok);
         if (!ok) {
-            NSLog(@"[ObserverKRW] GPU okuma durdu (delta=0x%llx samples=%llu)", delta, samples);
+            observer_log(@"GPU okuma durdu (delta=0x%llx samples=%llu)", delta, samples);
             break;
         }
         samples++;
@@ -309,13 +330,13 @@ static uint64_t observe_kva_candidates(void) {
             (untagged >= 0xFFFFFFE000000000ULL) &&
             (untagged < 0xFFFFFFFFFFFF0000ULL) &&
             ((untagged & 0x7ULL) == 0)) {
-            NSLog(@"[ObserverKRW] KVA adayı yakalandı! delta=0x%llx val=0x%llx untagged=0x%llx",
-                  delta, val, untagged);
+            observer_log(@"KVA adayı yakalandı! delta=0x%llx val=0x%llx untagged=0x%llx",
+                         delta, val, untagged);
             return untagged - (uint64_t)delta;
         }
     }
-    NSLog(@"[ObserverKRW] Tarama bitti; samples=%llu nonZero=%llu firstNonZeroDelta=0x%llx firstNonZeroVal=0x%llx",
-          samples, nonZeroSamples, firstNonZeroDelta, firstNonZeroVal);
+    observer_log(@"Tarama bitti; samples=%llu nonZero=%llu firstNonZeroDelta=0x%llx firstNonZeroVal=0x%llx",
+                 samples, nonZeroSamples, firstNonZeroDelta, firstNonZeroVal);
     return 0;
 }
 
@@ -323,6 +344,7 @@ int krw_init(void) {
     if (gKernelBase != 0 && verify_kernel_va_range(gKernelBase)) return KRW_SUCCESS;
 
     if (gCustomProvider != NULL && gCustomProvider->init != NULL) {
+        observer_log(@"Özel krw_provider aktif; provider->init çağrılıyor.");
         uint64_t kbase = 0;
         uint64_t kslide = 0;
         int ret = gCustomProvider->init(&kbase, &kslide);
@@ -338,15 +360,21 @@ int krw_init(void) {
     }
 
     io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching("IOSurfaceRoot"));
-    if (!svc) return KRW_ERR_SERVICE_NOT_FOUND;
+    if (!svc) {
+        observer_log(@"IOSurfaceRoot servisi bulunamadı.");
+        return KRW_ERR_SERVICE_NOT_FOUND;
+    }
 
     kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 0, &gConn);
     IOObjectRelease(svc);
-    if (kr != KERN_SUCCESS) return KRW_ERR_OPEN_FAILED;
+    if (kr != KERN_SUCCESS) {
+        observer_log(@"IOSurfaceRoot IOServiceOpen başarısız: kr=0x%x", kr);
+        return KRW_ERR_OPEN_FAILED;
+    }
 
     kern_return_t surfKr = KERN_SUCCESS;
     gCtrlSid = create_surface(gConn, normal_xml(), &surfKr);
-    NSLog(@"[ObserverKRW] Kontrol yüzey sid=%u kr=0x%x", gCtrlSid, surfKr);
+    observer_log(@"Kontrol yüzey sid=%u kr=0x%x", gCtrlSid, surfKr);
     if (!gCtrlSid) {
         return KRW_ERR_SURFACE_CREATE;
     }
@@ -355,7 +383,7 @@ int krw_init(void) {
     for (NSUInteger i = 0; i < profiles.count; i++) {
         kern_return_t pKr = KERN_SUCCESS;
         uint32_t sid = create_surface(gConn, profiles[i], &pKr);
-        NSLog(@"[ObserverKRW] Profil[%lu] -> sid=%u kr=0x%x", (unsigned long)i, sid, pKr);
+        observer_log(@"Profil[%lu] -> sid=%u kr=0x%x", (unsigned long)i, sid, pKr);
         if (sid != 0) {
             gF1Sid = sid;
             break;
@@ -368,12 +396,13 @@ int krw_init(void) {
 
     gSurf = IOSurfaceLookup(gF1Sid);
     if (!gSurf) {
+        observer_log(@"IOSurfaceLookup(sid=%u) başarısız.", gF1Sid);
         return KRW_ERR_LOOKUP;
     }
 
     void *base = IOSurfaceGetBaseAddress(gSurf);
     size_t alloc = IOSurfaceGetAllocSize(gSurf);
-    NSLog(@"[ObserverKRW] IOSurface sid=%u base=%p alloc=0x%zx", gF1Sid, base, alloc);
+    observer_log(@"IOSurface sid=%u base=%p alloc=0x%zx", gF1Sid, base, alloc);
     if (!base || alloc < 0x10000) {
         return KRW_ERR_BASE_ADDRESS;
     }
@@ -386,6 +415,7 @@ int krw_init(void) {
                                 deallocator:nil];
 
     if (!gDev || !gQueue || !gF1Buf || !create_read_pipeline()) {
+        observer_log(@"Metal pipeline/buffer oluşturulamadı.");
         return KRW_ERR_METAL;
     }
 
@@ -430,7 +460,7 @@ uint64_t kread64(uint64_t kaddr) {
 bool kwrite64(uint64_t kaddr, uint64_t value) {
     (void)kaddr;
     (void)value;
-    NSLog(@"[ObserverKRW] Gözlem modunda kwrite64 engellendi.");
+    observer_log(@"Gözlem modunda kwrite64 engellendi.");
     return false;
 }
 
@@ -443,7 +473,7 @@ uint32_t kread32(uint64_t kaddr) {
 bool kwrite32(uint64_t kaddr, uint32_t value) {
     (void)kaddr;
     (void)value;
-    NSLog(@"[ObserverKRW] Gözlem modunda kwrite32 engellendi.");
+    observer_log(@"Gözlem modunda kwrite32 engellendi.");
     return false;
 }
 
