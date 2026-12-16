@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Darwin
 
 // MARK: - Tasarım dili
 // Gece mürekkebi zemin, kehribar vurgu. Yeşil ve kırmızı yalnızca durum bildirir.
@@ -519,7 +520,18 @@ struct ContentView: View {
     }
 
     private func refreshMemory() {
-        memoryMB = po_get_resident_memory_bytes() / (1024 * 1024)
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size) / 4
+        let kerr: kern_return_t = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: 1) {
+                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        if kerr == KERN_SUCCESS {
+            memoryMB = UInt64(info.resident_size) / (1024 * 1024)
+        } else {
+            memoryMB = 0
+        }
     }
 
     private func runChain() {
