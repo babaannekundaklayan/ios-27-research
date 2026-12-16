@@ -543,28 +543,30 @@ struct ContentView: View {
         let bootstrapArg: String? = rawPath.isEmpty ? nil : rawPath
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let engine: CoreEngine = CoreEngine.shared()
-            let onLog: CoreLogCallback = { (msg: String?) in
-                guard let msg = msg else { return }
+            let logForwarder: (String?) -> Void = { message in
+                guard let message = message, !message.isEmpty else { return }
                 DispatchQueue.main.async {
-                    appendLog(msg)
+                    appendLog(message)
                 }
             }
 
-            let ok: Bool = engine.runFullChain(
+            let succeeded = CoreEngine.shared().runFullChain(
                 withBootstrapPath: bootstrapArg,
                 entitlements: nil,
-                logCallback: onLog
+                logCallback: logForwarder
             )
 
             DispatchQueue.main.async {
-                let statusText = ok ? "Durum: Başarılı" : "Durum: Hata ile durdu"
-                appendLog(statusText)
-                phase = ok ? .success : .failure
-                let feedback = UINotificationFeedbackGenerator()
-                feedback.notificationOccurred(ok ? .success : .error)
+                finishChain(succeeded: succeeded)
             }
         }
+    }
+
+    private func finishChain(succeeded: Bool) {
+        appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
+        phase = succeeded ? .success : .failure
+        let generator = UINotificationFeedbackGenerator()
+        generator.notificationOccurred(succeeded ? .success : .error)
     }
 
     private func installTweak() {
@@ -924,4 +926,3 @@ struct OutlineButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
-
