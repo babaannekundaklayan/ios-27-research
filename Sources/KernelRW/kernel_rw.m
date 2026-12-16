@@ -297,6 +297,159 @@ static kern_return_t query_connect_attr_stub(io_connect_t connect, const char *a
     return KERN_NOT_SUPPORTED;
 }
 
+static void scan_words_for_kva(const uint8_t *buf, size_t len, const char *tag, uint32_t sel, uint32_t mode) {
+    if (!buf || len < sizeof(uint64_t)) return;
+    size_t count = len / sizeof(uint64_t);
+    for (size_t i = 0; i < count; i++) {
+        uint64_t v = 0;
+        memcpy(&v, buf + i * sizeof(uint64_t), sizeof(v));
+        uint64_t cand = extract_kva_candidate(v);
+        if (cand != 0) {
+            observer_log(@"[JPEGDeep:%s:sel=%u:m=%u] KVA adayı word[%zu]=0x%llx -> 0x%llx",
+                         tag, sel, mode, i, (unsigned long long)v, (unsigned long long)cand);
+        }
+    }
+}
+
+static void probe_apple_jpeg_driver_deep(void) {
+    io_iterator_t iter = IO_OBJECT_NULL;
+    kern_return_t mkr = IOServiceGetMatchingServices(0, IOServiceMatching("AppleJPEGDriver"), &iter);
+    if (mkr != KERN_SUCCESS || iter == IO_OBJECT_NULL) {
+        observer_log(@"[JPEGDeep] AppleJPEGDriver iterator alınamadı: kr=0x%x", mkr);
+        return;
+    }
+
+    io_service_t svc = IO_OBJECT_NULL;
+    uint32_t svcIdx = 0;
+
+    while ((svc = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        io_name_t svcPath = {0};
+        IORegistryEntryGetPath(svc, kIOServicePlane, svcPath);
+        observer_log(@"[JPEGDeep:svc=%u] path=%s", svcIdx, svcPath[0] ? svcPath : "<none>");
+
+        for (uint32_t openType = 0; openType <= 3; openType++) {
+            io_connect_t conn = 0;
+            kern_return_t okr = IOServiceOpen(svc, mach_task_self(), openType, &conn);
+            if (okr != KERN_SUCCESS || !conn) {
+                if (okr != kIOReturnUnsupported && okr != kIOReturnNotPermitted) {
+                    observer_log(@"[JPEGDeep:svc=%u:t=%u] IOServiceOpen kr=0x%x", svcIdx, openType, okr);
+                }
+                continue;
+            }
+
+            observer_log(@"[JPEGDeep:svc=%u:t=%u] IOServiceOpen başarılı conn=0x%x", svcIdx, openType, conn);
+
+            for (uint32_t sel = 0; sel < 32; sel++) {
+                /* 1) Bos giris yoklamasi */
+                uint64_t scOut0[8] = {0};
+                uint32_t scCnt0 = 8;
+                uint8_t stOut0[512] = {0};
+                size_t stSz0 = sizeof(stOut0);
+                kern_return_t kr0 = IOConnectCallMethod(conn, sel, NULL, 0, NULL, 0,
+                                                        scOut0, &scCnt0, stOut0, &stSz0);
+
+                uint64_t w0_0 = 0, w0_1 = 0, w0_2 = 0, w0_3 = 0;
+                memcpy(&w0_0, stOut0 + 0, sizeof(w0_0));
+                memcpy(&w0_1, stOut0 + 8, sizeof(w0_1));
+                memcpy(&w0_2, stOut0 + 16, sizeof(w0_2));
+                memcpy(&w0_3, stOut0 + 24, sizeof(w0_3));
+
+                bool hasNonZero0 = (scOut0[0] != 0 || scOut0[1] != 0 || scOut0[2] != 0 || scOut0[3] != 0 ||
+                                    w0_0 != 0 || w0_1 != 0 || w0_2 != 0 || w0_3 != 0);
+
+                if (kr0 != (kern_return_t)0xe00002c2 || hasNonZero0) {
+                    observer_log(@"[JPEGDeep:svc=%u:t=%u:sel=%u:m=0] kr=0x%x scCnt=%u s=[0x%llx,0x%llx] stSz=0x%zx w=[0x%llx,0x%llx,0x%llx,0x%llx]",
+                                 svcIdx, openType, sel, kr0, scCnt0, scOut0[0], scOut0[1], stSz0, w0_0, w0_1, w0_2, w0_3);
+                    scan_words_for_kva((const uint8_t *)scOut0, scCnt0 * sizeof(uint64_t), "sc0", sel, 0);
+                    scan_words_for_kva(stOut0, stSz0, "st0", sel, 0);
+                }
+
+                /* 2) Skaler giris varyantlari (0, 1, 2, 4) */
+                uint64_t scSeeds[4] = { 0ULL, 1ULL, 2ULL, 4ULL };
+                for (size_t si = 0; si < 4; si++) {
+                    uint64_t scIn[4] = { scSeeds[si], 0ULL, 0ULL, 0ULL };
+                    uint64_t scOut1[8] = {0};
+                    uint32_t scCnt1 = 8;
+                    uint8_t stOut1[512] = {0};
+                    size_t stSz1 = sizeof(stOut1);
+
+                    kern_return_t kr1 = IOConnectCallMethod(conn, sel, scIn, 4, NULL, 0,
+                                                            scOut1, &scCnt1, stOut1, &stSz1);
+
+                    uint64_t w1_0 = 0, w1_1 = 0, w1_2 = 0, w1_3 = 0;
+                    memcpy(&w1_0, stOut1 + 0, sizeof(w1_0));
+                    memcpy(&w1_1, stOut1 + 8, sizeof(w1_1));
+                    memcpy(&w1_2, stOut1 + 16, sizeof(w1_2));
+                    memcpy(&w1_3, stOut1 + 24, sizeof(w1_3));
+
+                    bool hasNonZero1 = (scOut1[0] != 0 || scOut1[1] != 0 || scOut1[2] != 0 || scOut1[3] != 0 ||
+                                        w1_0 != 0 || w1_1 != 0 || w1_2 != 0 || w1_3 != 0);
+
+                    if (kr1 != (kern_return_t)0xe00002c2 && kr1 != kr0) {
+                        observer_log(@"[JPEGDeep:svc=%u:t=%u:sel=%u:m=1:seed=%llu] kr=0x%x scCnt=%u s=[0x%llx,0x%llx] stSz=0x%zx w=[0x%llx,0x%llx,0x%llx,0x%llx]",
+                                     svcIdx, openType, sel, (unsigned long long)scSeeds[si], kr1, scCnt1,
+                                     scOut1[0], scOut1[1], stSz1, w1_0, w1_1, w1_2, w1_3);
+                    }
+                    if (hasNonZero1) {
+                        observer_log(@"[JPEGDeep:svc=%u:t=%u:sel=%u:nz:seed=%llu] kr=0x%x s=[0x%llx,0x%llx,0x%llx,0x%llx] w=[0x%llx,0x%llx,0x%llx,0x%llx]",
+                                     svcIdx, openType, sel, (unsigned long long)scSeeds[si], kr1,
+                                     scOut1[0], scOut1[1], scOut1[2], scOut1[3], w1_0, w1_1, w1_2, w1_3);
+                        scan_words_for_kva((const uint8_t *)scOut1, scCnt1 * sizeof(uint64_t), "sc1", sel, (uint32_t)(si + 1));
+                        scan_words_for_kva(stOut1, stSz1, "st1", sel, (uint32_t)(si + 1));
+                    }
+                }
+
+                /* 3) Kucuk yapi (structIn) varyantlari (64 ve 256 bayt) */
+                size_t inSizes[2] = { 64, 256 };
+                for (size_t pi = 0; pi < 2; pi++) {
+                    size_t inSz = inSizes[pi];
+                    uint8_t *stIn = calloc(1, inSz);
+                    if (!stIn) continue;
+                    *(uint32_t *)(stIn + 0) = (uint32_t)inSz;
+                    *(uint32_t *)(stIn + 4) = 64;
+                    *(uint32_t *)(stIn + 8) = 64;
+                    *(uint32_t *)(stIn + 12) = 1111970369;
+
+                    uint64_t scOut2[8] = {0};
+                    uint32_t scCnt2 = 8;
+                    uint8_t stOut2[512] = {0};
+                    size_t stSz2 = sizeof(stOut2);
+
+                    kern_return_t kr2 = IOConnectCallMethod(conn, sel, NULL, 0, stIn, inSz,
+                                                            scOut2, &scCnt2, stOut2, &stSz2);
+
+                    uint64_t w2_0 = 0, w2_1 = 0, w2_2 = 0, w2_3 = 0;
+                    memcpy(&w2_0, stOut2 + 0, sizeof(w2_0));
+                    memcpy(&w2_1, stOut2 + 8, sizeof(w2_1));
+                    memcpy(&w2_2, stOut2 + 16, sizeof(w2_2));
+                    memcpy(&w2_3, stOut2 + 24, sizeof(w2_3));
+
+                    bool hasNonZero2 = (scOut2[0] != 0 || scOut2[1] != 0 || scOut2[2] != 0 || scOut2[3] != 0 ||
+                                        w2_0 != 0 || w2_1 != 0 || w2_2 != 0 || w2_3 != 0);
+
+                    if ((kr2 != (kern_return_t)0xe00002c2 && kr2 != kr0) || hasNonZero2) {
+                        observer_log(@"[JPEGDeep:svc=%u:t=%u:sel=%u:stIn=%zu] kr=0x%x scCnt=%u s=[0x%llx,0x%llx] stSz=0x%zx w=[0x%llx,0x%llx,0x%llx,0x%llx]",
+                                     svcIdx, openType, sel, inSz, kr2, scCnt2, scOut2[0], scOut2[1],
+                                     stSz2, w2_0, w2_1, w2_2, w2_3);
+                        scan_words_for_kva((const uint8_t *)scOut2, scCnt2 * sizeof(uint64_t), "sc2", sel, (uint32_t)inSz);
+                        scan_words_for_kva(stOut2, stSz2, "st2", sel, (uint32_t)inSz);
+                    }
+
+                    free(stIn);
+                }
+            }
+
+            IOServiceClose(conn);
+        }
+
+        IOObjectRelease(svc);
+        svcIdx++;
+    }
+
+    IOObjectRelease(iter);
+    observer_log(@"[JPEGDeep] Tarama tamamlandı (toplam servis=%u).", svcIdx);
+}
+
 static void probe_alt_service_queries(void) {
     const char *svcNames[] = { "IOMobileFramebuffer", "AppleJPEGDriver" };
     for (size_t i = 0; i < sizeof(svcNames) / sizeof(svcNames[0]); i++) {
@@ -329,6 +482,8 @@ static void probe_alt_service_queries(void) {
         }
         IOObjectRelease(s);
     }
+
+    probe_apple_jpeg_driver_deep();
 }
 
 static bool create_read_pipeline(void) {
