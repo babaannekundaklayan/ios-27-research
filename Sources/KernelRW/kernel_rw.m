@@ -31,8 +31,10 @@ static NSString *normal_xml(void) {
            "</dict></plist>\n";
 }
 
-static NSString *f1_xml(void) {
-    return @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+// iOS 27.2 IOSurfaceRootUserClient uyumluluğu için 4 farklı sıkıştırma/plane profili
+static NSArray<NSString *> *f1_xml_profiles(void) {
+    // Profil 0: Orijinal büyük header slice (1 GB)
+    NSString *p0 = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
            "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
            "<plist version=\"1.0\"><dict>"
@@ -52,6 +54,61 @@ static NSString *f1_xml(void) {
            "<key>IOSurfacePlaneDataRegionBytesPerSlice</key><integer>16384</integer>"
            "<key>IOSurfacePlaneHeaderRegionBytesPerSlice</key><integer>1073741824</integer>"
            "</dict></array></dict></plist>\n";
+
+    // Profil 1: CompressionType = 2 (ASTC/Lossless sıkıştırma) + 16KB Header
+    NSString *p1 = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+           "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+           "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+           "<plist version=\"1.0\"><dict>"
+           "<key>IOSurfaceWidth</key><integer>64</integer>"
+           "<key>IOSurfaceHeight</key><integer>64</integer>"
+           "<key>IOSurfaceBytesPerElement</key><integer>4</integer>"
+           "<key>IOSurfacePixelFormat</key><integer>1111970369</integer>"
+           "<key>IOSurfaceAllocSize</key><integer>65536</integer>"
+           "<key>IOSurfaceSliceCount</key><integer>4</integer>"
+           "<key>IOSurfacePlaneInfo</key><array><dict>"
+           "<key>IOSurfacePlaneWidth</key><integer>64</integer>"
+           "<key>IOSurfacePlaneHeight</key><integer>64</integer>"
+           "<key>IOSurfacePlaneBytesPerElement</key><integer>4</integer>"
+           "<key>IOSurfacePlaneBytesPerRow</key><integer>256</integer>"
+           "<key>IOSurfacePlaneSize</key><integer>65536</integer>"
+           "<key>IOSurfacePlaneCompressionType</key><integer>2</integer>"
+           "<key>IOSurfacePlaneDataRegionBytesPerSlice</key><integer>16384</integer>"
+           "<key>IOSurfacePlaneHeaderRegionBytesPerSlice</key><integer>4096</integer>"
+           "</dict></array></dict></plist>\n";
+
+    // Profil 2: Standart çok dilimli (SliceCount=4) sıkıştırmasız plane
+    NSString *p2 = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+           "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+           "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+           "<plist version=\"1.0\"><dict>"
+           "<key>IOSurfaceWidth</key><integer>64</integer>"
+           "<key>IOSurfaceHeight</key><integer>64</integer>"
+           "<key>IOSurfaceBytesPerElement</key><integer>4</integer>"
+           "<key>IOSurfacePixelFormat</key><integer>1111970369</integer>"
+           "<key>IOSurfaceAllocSize</key><integer>65536</integer>"
+           "<key>IOSurfaceSliceCount</key><integer>4</integer>"
+           "<key>IOSurfacePlaneInfo</key><array><dict>"
+           "<key>IOSurfacePlaneWidth</key><integer>64</integer>"
+           "<key>IOSurfacePlaneHeight</key><integer>64</integer>"
+           "<key>IOSurfacePlaneBytesPerElement</key><integer>4</integer>"
+           "<key>IOSurfacePlaneBytesPerRow</key><integer>256</integer>"
+           "<key>IOSurfacePlaneSize</key><integer>16384</integer>"
+           "</dict></array></dict></plist>\n";
+
+    // Profil 3: Yalnızca 64KB AllocSize zorlamalı temel yüzey (AGX map testi için)
+    NSString *p3 = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+           "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+           "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+           "<plist version=\"1.0\"><dict>"
+           "<key>IOSurfaceWidth</key><integer>128</integer>"
+           "<key>IOSurfaceHeight</key><integer>128</integer>"
+           "<key>IOSurfaceBytesPerElement</key><integer>4</integer>"
+           "<key>IOSurfacePixelFormat</key><integer>1111970369</integer>"
+           "<key>IOSurfaceAllocSize</key><integer>65536</integer>"
+           "</dict></plist>\n";
+
+    return @[p0, p1, p2, p3];
 }
 
 static uint32_t create_surface(io_connect_t conn, NSString *xml, kern_return_t *out_kr) {
@@ -95,7 +152,7 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
 
     io_service_t agx = find_agx_service();
     if (!agx) {
-        if (out_err) *out_err = -20; // AGX servisi bulunamadı
+        if (out_err) *out_err = -20;
         return 0;
     }
 
@@ -104,7 +161,7 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
     IOObjectRelease(agx);
     if (kr != KERN_SUCCESS) {
         NSLog(@"[kernel_rw] AGX IOServiceOpen hatası: 0x%x", kr);
-        if (out_err) *out_err = -21; // AGX IOServiceOpen sandbox/entitlement engeli
+        if (out_err) *out_err = -21;
         return 0;
     }
 
@@ -133,7 +190,7 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
     if (kr != KERN_SUCCESS || ga == 0) {
         NSLog(@"[kernel_rw] AGX selector 8 hatası: kr=0x%x ga=0x%llx", kr, ga);
         IOServiceClose(ac);
-        if (out_err) *out_err = -23; // Selector 8 (map buffer) başarısız
+        if (out_err) *out_err = -23;
         return 0;
     }
 
@@ -187,37 +244,45 @@ int krw_init(void) {
     if (gAgxVa != 0 && gF1Buf != nil) return 0;
 
     io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching("IOSurfaceRoot"));
-    if (!svc) return -10; // IOSurfaceRoot servisi bulunamadı
+    if (!svc) return -10;
 
     kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 0, &gConn);
     IOObjectRelease(svc);
-    if (kr != KERN_SUCCESS) return -11; // IOSurfaceRoot açılamadı
+    if (kr != KERN_SUCCESS) return -11;
 
     kern_return_t surfKr = KERN_SUCCESS;
     gCtrlSid = create_surface(gConn, normal_xml(), &surfKr);
     if (!gCtrlSid) {
         krw_cleanup();
-        return -12; // Normal IOSurface oluşturulamadı
+        return -12;
     }
 
-    gF1Sid = create_surface(gConn, f1_xml(), &surfKr);
+    NSArray<NSString *> *profiles = f1_xml_profiles();
+    for (NSUInteger i = 0; i < profiles.count; i++) {
+        gF1Sid = create_surface(gConn, profiles[i], &surfKr);
+        if (gF1Sid != 0) {
+            NSLog(@"[kernel_rw] f1_xml Profil %lu başarılı (sid=%u)", (unsigned long)i, gF1Sid);
+            break;
+        }
+        NSLog(@"[kernel_rw] f1_xml Profil %lu reddedildi (kr=0x%x)", (unsigned long)i, surfKr);
+    }
+
     if (!gF1Sid) {
-        NSLog(@"[kernel_rw] f1_xml create_surface hatası: 0x%x", surfKr);
         krw_cleanup();
-        return -13; // F1 (sıkıştırılmış plane) IOSurface oluşturulamadı
+        return -13;
     }
 
     gSurf = IOSurfaceLookup(gF1Sid);
     if (!gSurf) {
         krw_cleanup();
-        return -14; // IOSurfaceLookup başarısız
+        return -14;
     }
 
     void *base = IOSurfaceGetBaseAddress(gSurf);
     size_t alloc = IOSurfaceGetAllocSize(gSurf);
     if (!base || alloc < 0x10000) {
         krw_cleanup();
-        return -15; // Base address NULL veya alloc boyutu yetersiz
+        return -15;
     }
 
     gDev = MTLCreateSystemDefaultDevice();
@@ -229,14 +294,14 @@ int krw_init(void) {
 
     if (!gDev || !gQueue || !gF1Buf || !create_pipeline_states()) {
         krw_cleanup();
-        return -16; // Metal cihazı veya compute pipeline oluşturulamadı
+        return -16;
     }
 
     int agxErr = -17;
     gAgxVa = agx_map(gF1Sid, &gAgxConn, &gAgxSpan, &agxErr);
     if (!gAgxVa) {
         krw_cleanup();
-        return agxErr; // -20: servis yok, -21: open reddi, -23: selector 8 hatası
+        return agxErr;
     }
 
     NSLog(@"[kernel_rw] initialized: F1Sid=%u base=%p alloc=0x%zx VA=0x%llx Span=0x%llx",
