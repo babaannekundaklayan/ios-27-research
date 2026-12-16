@@ -89,6 +89,30 @@
     }
 }
 
+- (void)logHotd0gProbeWithTarget:(NSString *)targetPath logCallback:(CoreLogCallback)logCallback {
+    NSDictionary *conn = hd_connect();
+    [self emitLog:logCallback format:@"[Gözlem/Hotd0g/Connect] ok=%@ realProto=%@ control=%@ err=%@",
+          conn[@"ok"] ?: @"?",
+          conn[@"protocolReal"] ?: @"?",
+          conn[@"control"] ?: @"?",
+          conn[@"error"] ?: @"none"];
+
+    if (![conn[@"ok"] boolValue]) {
+        return;
+    }
+
+    NSDictionary *grant = hd_grant(targetPath);
+    [self emitLog:logCallback format:@"[Gözlem/Hotd0g/Grant] target=%@ ok=%@ stage=%@ cls=%@ bytes=%@ handle=%@ gained=%@ err=%@",
+          targetPath,
+          grant[@"ok"] ?: @"?",
+          grant[@"stage"] ?: @"?",
+          grant[@"tokenClass"] ?: @"?",
+          grant[@"tokenBytes"] ?: @"?",
+          grant[@"handle"] ?: @"?",
+          grant[@"gainedAccess"] ?: @"?",
+          grant[@"error"] ?: @"none"];
+}
+
 - (void)logSandboxProbeWithTag:(NSString *)tag logCallback:(CoreLogCallback)logCallback {
     NSString *homeDir = NSHomeDirectory() ?: @"";
     NSString *tmpDir = NSTemporaryDirectory() ?: @"";
@@ -144,9 +168,10 @@
     [self emitLog:logCallback format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif."];
     [self logSystemTelemetry:logCallback];
 
-    // --- Adım 1: Sandbox öncesi/sonrası erişim gözlemi ---
-    [self emitLog:logCallback format:@"[1/3] Sandbox öncesi erişim durumu ölçülüyor..."];
+    // --- Adım 1: Sandbox öncesi erişim ve Hotd0g durumu ---
+    [self emitLog:logCallback format:@"[1/3] Sandbox öncesi erişim ve Hotd0g XPC durumu ölçülüyor..."];
     [self logSandboxProbeWithTag:@"pre" logCallback:logCallback];
+    [self logHotd0gProbeWithTarget:@"/var/mobile" logCallback:logCallback];
 
     po_begin_timer("obs_sandbox");
     self.sandboxHandle = se_init("/var/mobile");
@@ -213,3 +238,10 @@
 }
 
 @end
+```[cite: 14, 15, 16, 18]
+
+### Kontrol Adımları
+1. `Sources/Core/CoreEngine.m` dosyasını yukarıdaki kodla güncelle ve derlemeyi çalıştır[cite: 18].
+2. Gözlem turunu tetikleyip `[Gözlem/Hotd0g/Connect]` ve `[Gözlem/Hotd0g/Grant]` satırlarını kontrol et[cite: 14, 15].
+
+Yeni log çıktısını paylaşırsan `hd_connect` / `hd_grant` sonucuna göre sıradaki adımı birlikte netleştirelim.
