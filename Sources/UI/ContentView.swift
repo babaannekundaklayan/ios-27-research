@@ -121,14 +121,16 @@ struct LogEntry: Identifiable {
 
 // MARK: - CoreEngine köprüsü (ambiguous shared() çözümleyicisi)
 
+private protocol EngineSharedCapable: AnyObject {
+    static func shared() -> Self
+}
+
+extension CoreEngine: EngineSharedCapable {}
+
 @MainActor
 private func engineInstance() -> CoreEngine {
-    let cls: AnyClass = CoreEngine.self
-    let sel = NSSelectorFromString("shared")
-    if let unmanaged = (cls as AnyObject).perform(sel) {
-        return unmanaged.takeUnretainedValue() as! CoreEngine
-    }
-    return CoreEngine.shared()
+    let resolved: EngineSharedCapable = CoreEngine.shared()
+    return resolved as! CoreEngine
 }
 
 // MARK: - Arka plan zincir yürütücüsü
@@ -175,8 +177,10 @@ private final class ChainRunner: ObservableObject {
             bootstrapPath: bootstrapPath,
             onLog: onLog,
             onComplete: { [weak self] succeeded in
-                self?.isRunning = false
-                onComplete(succeeded)
+                Task { @MainActor in
+                    self?.isRunning = false
+                    onComplete(succeeded)
+                }
             }
         )
     }
@@ -609,13 +613,17 @@ struct ContentView: View {
         runner.start(
             bootstrapPath: bootstrapArg,
             onLog: { message in
-                appendLog(message)
+                Task { @MainActor in
+                    appendLog(message)
+                }
             },
             onComplete: { succeeded in
-                appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
-                phase = succeeded ? .success : .failure
-                let generator = UINotificationFeedbackGenerator()
-                generator.notificationOccurred(succeeded ? .success : .error)
+                Task { @MainActor in
+                    appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
+                    phase = succeeded ? .success : .failure
+                    let generator = UINotificationFeedbackGenerator()
+                    generator.notificationOccurred(succeeded ? .success : .error)
+                }
             }
         )
     }
@@ -979,8 +987,8 @@ struct OutlineButtonStyle: ButtonStyle {
 }
 """
 
-with open("ContentView.swift", "w", encoding="utf-8") as f:
+with open("pure_ContentView.swift", "w", encoding="utf-8") as f:
     f.write(code.strip() + "\n")
 
-print("Wrote fixed ContentView.swift, bytes:", len(open("ContentView.swift", "rb").read()))
+print("Saved pure_ContentView.swift, bytes:", len(open("pure_ContentView.swift", "rb").read()))
 
