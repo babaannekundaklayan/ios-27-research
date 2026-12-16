@@ -352,13 +352,17 @@ int krw_init(void) {
     gAgxSpan = span;
 
     if (ga != 0 && gF1Buf && alloc >= sizeof(uint64_t)) {
+        uint64_t pattern = 0x4142434445464748ULL;
+        if (base) {
+            memcpy(base, &pattern, sizeof(pattern));
+        }
         bool rdOk = false;
         uint64_t gpuVal0 = raw_gpu_read64_on_buf(gF1Buf, 0, &rdOk);
         uint64_t cpuVal0 = 0;
-        if (base && alloc >= sizeof(uint64_t)) {
+        if (base) {
             memcpy(&cpuVal0, base, sizeof(cpuVal0));
         }
-        observer_log(@"F1OOB rd64(delta=0): ok=%d gpuVal=0x%llx cpuVal=0x%llx",
+        observer_log(@"F1OOB rd64(delta=0) desen testi: ok=%d gpuVal=0x%llx cpuVal=0x%llx",
                      rdOk ? 1 : 0, gpuVal0, cpuVal0);
     }
 
@@ -443,3 +447,6 @@ void krw_cleanup(void) {
     gKernelBase = 0;
     gKernelSlide = 0;
 }
+```[cite: 3]
+
+Bunu derleyip çalıştırdığında `F1OOB rd64(delta=0) desen testi` satırındaki `gpuVal` ve `cpuVal` değerlerini paylaşırsan, sonucuna göre bir sonraki adıma geçebiliriz.
