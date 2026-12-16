@@ -1,3 +1,15 @@
+
+
+
+
+Salih Yiğit Yılmaz
+Plus
+
+
+ContentView
+
+Dışa aktar
+
 import SwiftUI
 import UIKit
 import Darwin
@@ -119,9 +131,46 @@ struct LogEntry: Identifiable {
     }
 }
 
+// MARK: - Arka plan zincir yürütücüsü
+
+@MainActor
+private final class ChainRunner: ObservableObject {
+    @Published var isRunning = false
+
+    func start(
+        bootstrapPath: String?,
+        onLog: @escaping (String) -> Void,
+        onComplete: @escaping (Bool) -> Void
+    ) {
+        guard !isRunning else { return }
+        isRunning = true
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let callback: CoreLogCallback = { rawMessage in
+                guard let rawMessage = rawMessage, !rawMessage.isEmpty else { return }
+                DispatchQueue.main.async {
+                    onLog(rawMessage)
+                }
+            }
+
+            let ok = CoreEngine.shared().runFullChain(
+                withBootstrapPath: bootstrapPath,
+                entitlements: nil,
+                logCallback: callback
+            )
+
+            DispatchQueue.main.async {
+                self.isRunning = false
+                onComplete(ok)
+            }
+        }
+    }
+}
+
 // MARK: - Ana ekran
 
 struct ContentView: View {
+    @StateObject private var runner = ChainRunner()
     @State private var logs: [LogEntry] = []
     @State private var phase: ChainPhase = .idle
     @State private var bootstrapPath: String = "/var/mobile/Media/Downloads/bootstrap.tar"
@@ -141,7 +190,7 @@ struct ContentView: View {
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private let memoryCeilingMB: Double = 1024
 
-    private var isRunning: Bool { phase == .running }
+    private var isRunning: Bool { phase == .running || runner.isRunning }
 
     var body: some View {
         ZStack {
@@ -535,38 +584,25 @@ struct ContentView: View {
     }
 
     private func runChain() {
-        guard phase != .running else { return }
+        guard !runner.isRunning else { return }
         phase = .running
         logs.removeAll()
         seenCount = 0
         let rawPath = bootstrapPath.trimmed
         let bootstrapArg: String? = rawPath.isEmpty ? nil : rawPath
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            let logForwarder: (String?) -> Void = { message in
-                guard let message = message, !message.isEmpty else { return }
-                DispatchQueue.main.async {
-                    appendLog(message)
-                }
+        runner.start(
+            bootstrapPath: bootstrapArg,
+            onLog: { message in
+                appendLog(message)
+            },
+            onComplete: { succeeded in
+                appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
+                phase = succeeded ? .success : .failure
+                let generator = UINotificationFeedbackGenerator()
+                generator.notificationOccurred(succeeded ? .success : .error)
             }
-
-            let succeeded = CoreEngine.shared().runFullChain(
-                withBootstrapPath: bootstrapArg,
-                entitlements: nil,
-                logCallback: logForwarder
-            )
-
-            DispatchQueue.main.async {
-                finishChain(succeeded: succeeded)
-            }
-        }
-    }
-
-    private func finishChain(succeeded: Bool) {
-        appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
-        phase = succeeded ? .success : .failure
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(succeeded ? .success : .error)
+        )
     }
 
     private func installTweak() {
