@@ -309,11 +309,13 @@ static void scan_surface_window(id<MTLBuffer> buf,
         }
     }
 
-    observer_log(@"[%s] Tarama bitti (0x%llx..0x%llx step=0x%llx); samples=%llu nonZero=%llu logged=%u first=(0x%llx:0x%llx) last=(0x%llx:0x%llx)",
-                 tag, (uint64_t)startDelta, (uint64_t)endDelta, (uint64_t)step,
-                 samples, nonZeroSamples, loggedNonZero,
-                 firstNonZeroDelta, firstNonZeroVal,
-                 lastNonZeroDelta, lastNonZeroVal);
+    if (nonZeroSamples > 0) {
+        observer_log(@"[%s] Tarama bitti (0x%llx..0x%llx step=0x%llx); samples=%llu nonZero=%llu logged=%u first=(0x%llx:0x%llx) last=(0x%llx:0x%llx)",
+                     tag, (uint64_t)startDelta, (uint64_t)endDelta, (uint64_t)step,
+                     samples, nonZeroSamples, loggedNonZero,
+                     firstNonZeroDelta, firstNonZeroVal,
+                     lastNonZeroDelta, lastNonZeroVal);
+    }
 }
 
 int krw_init(void) {
@@ -373,6 +375,9 @@ int krw_init(void) {
         { "P0_base",   4, 256, 16384 },
         { "P0_slice2", 2, 256, 16384 },
         { "P0_bpr512", 4, 512, 32768 },
+        { "P0_slice8", 8, 256, 16384 },
+        { "P0_bpr128", 4, 128,  8192 },
+        { "P0_slice1", 1, 256, 16384 },
     };
 
     uint64_t observedKva = 0;
@@ -419,23 +424,22 @@ int krw_init(void) {
                      ga, span, mapKr);
 
         if (ga != 0 && ac != 0) {
-            char t18[32], t38[32], t38Ext[32], tTail[32];
+            char t18[32], t38[32], tTail[32];
             snprintf(t18, sizeof(t18), "%s:win18k", variants[i].label);
             snprintf(t38, sizeof(t38), "%s:win38k", variants[i].label);
-            snprintf(t38Ext, sizeof(t38Ext), "%s:win38k_ext", variants[i].label);
             snprintf(tTail, sizeof(tTail), "%s:tail38", variants[i].label);
 
-            /* 1) Bilinen kümelerin yakın planı */
-            scan_surface_window(buf, 0x18000, 0x180c0, 0x8, t18, ga, 12, &observedKva);
-            scan_surface_window(buf, 0x37fe0, 0x38040, 0x8, t38, ga, 12, &observedKva);
-
-            /* 2) Yalnızca P0_base üzerinde 0x37fe0..0x38060 aralığını 0x8 adımla detaylı inceleme */
             if (strcmp(variants[i].label, "P0_base") == 0) {
-                scan_surface_window(buf, 0x37fe0, 0x38060, 0x8, t38Ext, ga, 24, &observedKva);
-                scan_surface_window(buf, 0x38060, 0x38400, 0x20, tTail, ga, 12, &observedKva);
+                char t18Near[32], t38Near[32];
+                snprintf(t18Near, sizeof(t18Near), "%s:near18k", variants[i].label);
+                snprintf(t38Near, sizeof(t38Near), "%s:near38k", variants[i].label);
+                scan_surface_window(buf, 0x18010, 0x180b0, 0x8, t18Near, ga, 24, &observedKva);
+                scan_surface_window(buf, 0x37ff0, 0x38030, 0x8, t38Near, ga, 24, &observedKva);
             } else {
-                scan_surface_window(buf, 0x38040, 0x38400, 0x20, tTail, ga, 12, &observedKva);
+                scan_surface_window(buf, 0x18000, 0x180c0, 0x8, t18, ga, 12, &observedKva);
+                scan_surface_window(buf, 0x37fe0, 0x38040, 0x8, t38, ga, 12, &observedKva);
             }
+            scan_surface_window(buf, 0x38040, 0x38400, 0x20, tTail, ga, 12, &observedKva);
 
             if (gSurf) CFRelease(gSurf);
             if (gAgxConn) IOServiceClose(gAgxConn);
@@ -497,7 +501,7 @@ uint32_t kread32(uint64_t kaddr) {
 
 bool kwrite32(uint64_t kaddr, uint32_t value) {
     (void)kaddr;
-    (void)(value);
+    (void)value;
     observer_log(@"Gözlem modunda kwrite32 engellendi.");
     return false;
 }
