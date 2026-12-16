@@ -419,16 +419,23 @@ int krw_init(void) {
                      ga, span, mapKr);
 
         if (ga != 0 && ac != 0) {
-            char t18[32], t38[32], tTail[32];
+            char t18[32], t38[32], t38Ext[32], tTail[32];
             snprintf(t18, sizeof(t18), "%s:win18k", variants[i].label);
             snprintf(t38, sizeof(t38), "%s:win38k", variants[i].label);
+            snprintf(t38Ext, sizeof(t38Ext), "%s:win38k_ext", variants[i].label);
             snprintf(tTail, sizeof(tTail), "%s:tail38", variants[i].label);
 
             /* 1) Bilinen kümelerin yakın planı */
             scan_surface_window(buf, 0x18000, 0x180c0, 0x8, t18, ga, 12, &observedKva);
             scan_surface_window(buf, 0x37fe0, 0x38040, 0x8, t38, ga, 12, &observedKva);
-            /* 2) 0x38020 sonrasını 0x20 adımla tarama (0x38040..0x38400) */
-            scan_surface_window(buf, 0x38040, 0x38400, 0x20, tTail, ga, 12, &observedKva);
+
+            /* 2) Yalnızca P0_base üzerinde 0x37fe0..0x38060 aralığını 0x8 adımla detaylı inceleme */
+            if (strcmp(variants[i].label, "P0_base") == 0) {
+                scan_surface_window(buf, 0x37fe0, 0x38060, 0x8, t38Ext, ga, 24, &observedKva);
+                scan_surface_window(buf, 0x38060, 0x38400, 0x20, tTail, ga, 12, &observedKva);
+            } else {
+                scan_surface_window(buf, 0x38040, 0x38400, 0x20, tTail, ga, 12, &observedKva);
+            }
 
             if (gSurf) CFRelease(gSurf);
             if (gAgxConn) IOServiceClose(gAgxConn);
@@ -490,7 +497,7 @@ uint32_t kread32(uint64_t kaddr) {
 
 bool kwrite32(uint64_t kaddr, uint32_t value) {
     (void)kaddr;
-    (void)value;
+    (void)(value);
     observer_log(@"Gözlem modunda kwrite32 engellendi.");
     return false;
 }
