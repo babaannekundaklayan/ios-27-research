@@ -447,6 +447,3 @@ void krw_cleanup(void) {
     gKernelBase = 0;
     gKernelSlide = 0;
 }
-```[cite: 3]
-
-Bunu derleyip çalıştırdığında `F1OOB rd64(delta=0) desen testi` satırındaki `gpuVal` ve `cpuVal` değerlerini paylaşırsan, sonucuna göre bir sonraki adıma geçebiliriz.
