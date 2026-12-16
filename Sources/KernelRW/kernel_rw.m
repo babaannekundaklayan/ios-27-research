@@ -685,6 +685,3 @@ void krw_cleanup(void) {
     gKernelBase = 0;
     gKernelSlide = 0;
 }
-```[cite: 8]
-
-Derleyip mock anahtarı kapalıyken çalıştırdığında `[DeltaScan:0x0]` .. `[DeltaScan:0x4000]` çıktısını paylaşabilirsin; birlikte sonraki adımı değerlendirelim.
