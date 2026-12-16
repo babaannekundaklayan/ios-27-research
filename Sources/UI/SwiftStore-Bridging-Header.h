@@ -1,17 +1,17 @@
 #ifndef SwiftStore_Bridging_Header_h
 #define SwiftStore_Bridging_Header_h
 
-#import "../Core/CoreEngine.h"
-#import "../Core/PerformanceOptimization.h"
-#import "../Core/PanicPrevention.h"
-#import "../KernelRW/kernel_rw.h"
-#import "../KernelRW/IOKitRecon.h"
-#import "../Sandbox/sandbox_escape.h"
-#import "../Rootless/RootCheck.h"
-#import "../Rootless/EntitlementManager.h"
-#import "../Rootless/RootfsManager.h"
-#import "../Rootless/BootstrapInjector.h"
-#import "../Rootless/FileSystemIntegration.h"
-#import "../Rootless/TweakInjector.h"
+#import "CoreEngine.h"
+#import "PerformanceOptimization.h"
+#import "PanicPrevention.h"
+#import "kernel_rw.h"
+#import "IOKitRecon.h"
+#import "sandbox_escape.h"
+#import "RootCheck.h"
+#import "EntitlementManager.h"
+#import "RootfsManager.h"
+#import "BootstrapInjector.h"
+#import "FileSystemIntegration.h"
+#import "TweakInjector.h"
 
 #endif /* SwiftStore_Bridging_Header_h */
