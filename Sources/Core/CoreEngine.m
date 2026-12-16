@@ -168,7 +168,6 @@
     [self emitLog:logCallback format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif."];
     [self logSystemTelemetry:logCallback];
 
-    // --- Adım 1: Sandbox öncesi erişim ve Hotd0g durumu ---
     [self emitLog:logCallback format:@"[1/3] Sandbox öncesi erişim ve Hotd0g XPC durumu ölçülüyor..."];
     [self logSandboxProbeWithTag:@"pre" logCallback:logCallback];
     [self logHotd0gProbeWithTarget:@"/var/mobile" logCallback:logCallback];
@@ -183,7 +182,6 @@
     [self emitLog:logCallback format:@"[1/3] Sandbox sonrası erişim durumu ölçülüyor..."];
     [self logSandboxProbeWithTag:@"post" logCallback:logCallback];
 
-    // --- Adım 2: IOSurface / AGX / Metal gözlemi (salt okunur) ---
     po_begin_timer("obs_driver");
     [self emitLog:logCallback format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
     int krwRet = krw_init();
@@ -203,7 +201,6 @@
         [self emitLog:logCallback format:@"[Gözlem/Read64] Geçerli KVA tabanı yakalanmadı; yazma veya proc_t taraması atlandı."];
     }
 
-    // --- Adım 3: Özet telemetri ---
     double tTotal = po_end_timer_ms("observer_total");
     uint64_t memMB = po_get_resident_memory_bytes() / (1024 * 1024);
     [self emitLog:logCallback format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
@@ -238,4 +235,3 @@
 }
 
 @end
-```[cite: 14, 15, 16, 18]
