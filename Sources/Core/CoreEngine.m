@@ -2,31 +2,16 @@
 #include <unistd.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <sys/stat.h>
+#include <mach/mach.h>
 
 #import "sandbox_escape.h"
 #import "kernel_rw.h"
-#import "RootCheck.h"
-#import "EntitlementManager.h"
 #import "PanicPrevention.h"
-#import "RootfsManager.h"
-#import "BootstrapInjector.h"
-#import "FileSystemIntegration.h"
-#import "TweakInjector.h"
 #import "PerformanceOptimization.h"
-
-static NSString *const kDefaultEntitlementsPlist =
-    @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-    "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-    "<plist version=\"1.0\"><dict>"
-    "<key>platform-application</key><true/>"
-    "<key>com.apple.private.security.no-sandbox</key><true/>"
-    "<key>get-task-allow</key><true/>"
-    "</dict></plist>\n";
 
 @interface CoreEngine ()
 @property (nonatomic, assign) int64_t sandboxHandle;
-@property (nonatomic, assign) uint64_t currentProcAddr;
 @end
 
 @implementation CoreEngine
@@ -37,7 +22,6 @@ static NSString *const kDefaultEntitlementsPlist =
     dispatch_once(&onceToken, ^{
         instance = [[CoreEngine alloc] init];
         instance.sandboxHandle = -1;
-        instance.currentProcAddr = 0;
     });
     return instance;
 }
@@ -53,7 +37,7 @@ static NSString *const kDefaultEntitlementsPlist =
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
     va_end(args);
 
-    NSLog(@"[CoreEngine] %@", msg);
+    NSLog(@"[ObserverCore] %@", msg);
     if (cb) {
         dispatch_async(dispatch_get_main_queue(), ^{
             cb(msg);
@@ -61,190 +45,124 @@ static NSString *const kDefaultEntitlementsPlist =
     }
 }
 
-- (uint64_t)resolveCurrentProcAddress:(CoreLogCallback)logCallback {
-    uint64_t kvaBase = krw_get_kernel_base();
-    if (kvaBase == 0) {
-        kvaBase = krw_get_agx_va();
+- (NSString *)readSysctlString:(const char *)name {
+    size_t len = 0;
+    if (sysctlbyname(name, NULL, &len, NULL, 0) != 0 || len == 0) {
+        return @"unknown";
     }
-    if (kvaBase == 0) {
-        [self emitLog:logCallback format:@"UYARI: Geçerli KVA tabanı 0 döndü."];
-        return 0;
+    char *buf = calloc(1, len + 1);
+    if (!buf) return @"unknown";
+    if (sysctlbyname(name, buf, &len, NULL, 0) != 0) {
+        free(buf);
+        return @"unknown";
     }
+    NSString *str = [NSString stringWithUTF8String:buf];
+    free(buf);
+    return str ? [str stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"unknown";
+}
 
-    if ((kvaBase & 0xFFFFFF0000000000ULL) != 0xFFFFFF0000000000ULL) {
-        [self emitLog:logCallback format:@"UYARI: Yalnızca GPUVA (0x%llx) eşlendi; KVA sızıntısı yakalanamadı.", kvaBase];
-        return 0;
-    }
+- (void)logSystemTelemetry:(CoreLogCallback)logCallback {
+    NSString *machine = [self readSysctlString:"hw.machine"];
+    NSString *osBuild = [self readSysctlString:"kern.osversion"];
+    NSString *osRelease = [self readSysctlString:"kern.osrelease"];
+    uint64_t rssMB = po_get_resident_memory_bytes() / (1024 * 1024);
 
-    pid_t myPid = getpid();
-    pid_t myPpid = getppid();
+    [self emitLog:logCallback format:@"[Gözlem/0] Cihaz=%@ | Build=%@ | Darwin=%@ | PID=%d | UID=%d | RSS=%llu MB",
+          machine, osBuild, osRelease, getpid(), getuid(), rssMB];
+}
 
-    const struct {
-        uint64_t pidOff;
-        uint64_t ppidOff;
-        uint64_t ucredOff;
-    } layouts[] = {
-        { 0x60ULL, 0x64ULL, 0x1A8ULL },
-        { 0x60ULL, 0x64ULL, 0x1B0ULL },
-        { 0x68ULL, 0x6CULL, 0x1B8ULL }
+- (void)logSandboxProbe:(CoreLogCallback)logCallback {
+    const char *probePaths[] = {
+        "/var/mobile/Library/CallServices/Greetings/default/StartDisclosureWithTone.m4a",
+        "/var/mobile/Media/Downloads",
+        "/var/containers/Shared/SystemGroup",
+        "/private/preboot"
     };
 
-    const uint64_t scanWindow = 0x20000ULL;
-
-    for (size_t l = 0; l < sizeof(layouts) / sizeof(layouts[0]); l++) {
-        for (uint64_t off = 0; off < scanWindow; off += 0x10ULL) {
-            uint64_t candidate = kvaBase + off;
-            uint32_t pidVal = kread32(candidate + layouts[l].pidOff);
-            if ((pid_t)pidVal != myPid) continue;
-
-            uint32_t ppidVal = kread32(candidate + layouts[l].ppidOff);
-            if ((pid_t)ppidVal != myPpid) continue;
-
-            uint64_t ucredPtr = kread64(candidate + layouts[l].ucredOff);
-            if ((ucredPtr & 0xFFFF000000000000ULL) != 0 && (ucredPtr | 0xFFFF000000000000ULL) > 0xFFFFFF0000000000ULL) {
-                [self emitLog:logCallback format:@"Bilgi: proc_t eşleşti (layout %zu, addr=0x%llx)", l, candidate];
-                return candidate;
-            }
-        }
+    for (size_t i = 0; i < sizeof(probePaths) / sizeof(probePaths[0]); i++) {
+        const char *p = probePaths[i];
+        int accR = access(p, R_OK);
+        int accW = access(p, W_OK);
+        struct stat st;
+        int stRet = stat(p, &st);
+        [self emitLog:logCallback format:@"[Gözlem/Sandbox] %s -> R_OK=%d (errno=%d) W_OK=%d (errno=%d) stat=%d (mode=0%o)",
+              p, accR, (accR != 0 ? errno : 0), accW, (accW != 0 ? errno : 0),
+              stRet, (stRet == 0 ? st.st_mode : 0)];
     }
-    return 0;
 }
 
 - (BOOL)runFullChainWithBootstrapPath:(NSString *)bootstrapTarPath
                          entitlements:(NSString *)entitlementsXml
                           logCallback:(CoreLogCallback)logCallback {
+    (void)bootstrapTarPath;
+    (void)entitlementsXml;
+
     po_reset_metrics();
-    po_begin_timer("total_chain");
+    po_begin_timer("observer_total");
 
-    // --- FAZ 1: Sandbox Escape ---
-    po_begin_timer("faz1_sandbox");
-    [self emitLog:logCallback format:@"[1/5] Sandbox Escape başlatılıyor..."];
+    [self emitLog:logCallback format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif."];
+    [self logSystemTelemetry:logCallback];
+
+    // --- Adım 1: Sandbox / Erişim Gözlemi ---
+    po_begin_timer("obs_sandbox");
+    [self emitLog:logCallback format:@"[1/3] Sandbox katmanı ve erişim sınırları gözlemleniyor..."];
     self.sandboxHandle = se_init("/var/mobile");
-    double t1 = po_end_timer_ms("faz1_sandbox");
-    if (self.sandboxHandle < 0) {
-        [self emitLog:logCallback format:@"HATA: Sandbox Escape başarısız (kod=%lld, %.2f ms).", self.sandboxHandle, t1];
-        return NO;
-    }
-    [self emitLog:logCallback format:@"OK: Sandbox katmanı hazır (handle=%lld, %.2f ms).", self.sandboxHandle, t1];
+    double t1 = po_end_timer_ms("obs_sandbox");
+    [self emitLog:logCallback format:@"[Gözlem/SE] se_init handle=%lld (%.2f ms).", self.sandboxHandle, t1];
+    [self logSandboxProbe:logCallback];
 
-    // --- FAZ 2.1: Kernel RW ---
-    po_begin_timer("faz2_krw");
-    [self emitLog:logCallback format:@"[2/5] Kernel R/W başlatılıyor..."];
+    // --- Adım 2: IOSurface / AGX / Metal Gözlemi (Salt Okunur) ---
+    po_begin_timer("obs_driver");
+    [self emitLog:logCallback format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
     int krwRet = krw_init();
-    if (krwRet != KRW_SUCCESS) {
-        if (krwRet == KRW_ERR_NO_KVA_LEAK) {
-            [self emitLog:logCallback format:@"HATA: Yalnızca GPUVA eşlendi, KVA sızıntısı yakalanamadı (kod=%d).", krwRet];
-        } else {
-            [self emitLog:logCallback format:@"HATA: krw_init başarısız (hata kodu=%d).", krwRet];
-        }
-        [self shutdownAndCleanup];
-        return NO;
-    }
-    double t2 = po_end_timer_ms("faz2_krw");
-    uint64_t activeKva = krw_get_kernel_base() ? krw_get_kernel_base() : krw_get_agx_va();
-    [self emitLog:logCallback format:@"OK: KRW aktif (KVA Taban=0x%llx, %.2f ms).", activeKva, t2];
+    double t2 = po_end_timer_ms("obs_driver");
 
-    // --- FAZ 2.2: Root Escalation & Entitlements ---
-    po_begin_timer("faz2_root");
-    [self emitLog:logCallback format:@"[3/5] Süreç (PID %d) bulunuyor ve Root/Entitlements uygulanıyor...", getpid()];
-    self.currentProcAddr = [self resolveCurrentProcAddress:logCallback];
-    if (self.currentProcAddr == 0) {
-        [self emitLog:logCallback format:@"HATA: Çekirdek proc_t adresi bulunamadı."];
-        [self shutdownAndCleanup];
-        return NO;
+    uint64_t rawGpuVa = krw_get_agx_va();
+    uint64_t span = krw_get_agx_span();
+    uint64_t kbase = krw_get_kernel_base();
+
+    [self emitLog:logCallback format:@"[Gözlem/IOKit] krw_init dönüş=%d | GPUVA=0x%llx | Span=0x%llx | KBase=0x%llx (%.2f ms).",
+          krwRet, rawGpuVa, span, kbase, t2];
+
+    if (kbase != 0) {
+        uint64_t probeVal = kread64(kbase);
+        [self emitLog:logCallback format:@"[Gözlem/Read64] kread64(0x%llx) -> 0x%llx", kbase, probeVal];
+    } else {
+        [self emitLog:logCallback format:@"[Gözlem/Read64] Geçerli KVA tabanı yakalanmadı; yazma veya proc_t taraması atlandı."];
     }
 
-    int rootRet = elevate_to_root(self.currentProcAddr);
-    if (rootRet != 0 || !verify_root_privileges()) {
-        [self emitLog:logCallback format:@"HATA: Root yetkisi (UID 0) doğrulanamadı (ret=%d, uid=%d).", rootRet, getuid()];
-        [self shutdownAndCleanup];
-        return NO;
-    }
-
-    const char *xmlCStr = (entitlementsXml.length > 0)
-        ? entitlementsXml.UTF8String
-        : kDefaultEntitlementsPlist.UTF8String;
-
-    if (!em_inject_entitlements(self.currentProcAddr, xmlCStr)) {
-        [self emitLog:logCallback format:@"HATA: Entitlement / MACF sandbox genişletme başarısız."];
-        [self shutdownAndCleanup];
-        return NO;
-    }
-    double t3 = po_end_timer_ms("faz2_root");
-    [self emitLog:logCallback format:@"OK: UID=%d, Sandbox etiketi temizlendi (%.2f ms).", getuid(), t3];
-
-    // --- FAZ 3.1: Rootless Mount & Preboot Link ---
-    po_begin_timer("faz3_rootfs");
-    [self emitLog:logCallback format:@"[4/5] Rootless /var/jb ortamı bağlanıyor..."];
-    if (!rf_mount_rootless_env()) {
-        [self emitLog:logCallback format:@"HATA: /private/preboot -> /var/jb bağlantısı kurulamadı."];
-        [self shutdownAndCleanup];
-        return NO;
-    }
-    double t4 = po_end_timer_ms("faz3_rootfs");
-    [self emitLog:logCallback format:@"OK: /var/jb yazma erişimi doğrulandı (%.2f ms).", t4];
-
-    // --- FAZ 3.2 & 3.3: Bootstrap & Directory Structure ---
-    po_begin_timer("faz3_bootstrap");
-    [self emitLog:logCallback format:@"[5/5] Bootstrap dizin yapısı hazırlanıyor..."];
-    if (!bi_prepare_jb_environment()) {
-        [self emitLog:logCallback format:@"HATA: /var/jb alt dizinleri oluşturulamadı."];
-        [self shutdownAndCleanup];
-        return NO;
-    }
-
-    if (bootstrapTarPath.length > 0) {
-        if (access(bootstrapTarPath.UTF8String, F_OK) == 0) {
-            if (!bi_extract_bootstrap(bootstrapTarPath.UTF8String, "/var/jb")) {
-                [self emitLog:logCallback format:@"HATA: Bootstrap arşivi açılamadı: %@", bootstrapTarPath];
-                [self shutdownAndCleanup];
-                return NO;
-            }
-            [self emitLog:logCallback format:@"OK: Bootstrap arşivi açıldı."];
-        } else {
-            [self emitLog:logCallback format:@"UYARI: Bootstrap arşivi bulunamadı (%@), çıkarma adımı atlandı.", bootstrapTarPath];
-        }
-    }
-
-    if (!bi_verify_bootstrap_integrity() || !fsi_verify_system_paths("/var/jb")) {
-        [self emitLog:logCallback format:@"HATA: Sistem dizin bütünlüğü doğrulanamadı."];
-        [self shutdownAndCleanup];
-        return NO;
-    }
-    double t5 = po_end_timer_ms("faz3_bootstrap");
-    double tTotal = po_end_timer_ms("total_chain");
+    // --- Adım 3: Özet Telemetri ---
+    double tTotal = po_end_timer_ms("observer_total");
     uint64_t memMB = po_get_resident_memory_bytes() / (1024 * 1024);
+    [self emitLog:logCallback format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
 
-    [self emitLog:logCallback format:@"TAMAMLANDI: Tüm zincir başarıyla çalıştı (Bootstrap: %.2f ms | Toplam: %.2f ms | RAM: %llu MB).",
-          t5, tTotal, memMB];
+    // Salt-okunur gözlem oturumu güvenli şekilde sonlandırılır
+    [self shutdownAndCleanup];
     return YES;
 }
 
 - (BOOL)installTweakAtPath:(NSString *)dylibPath
                  plistPath:(NSString *)plistPath
                  targetPid:(pid_t)pid {
-    if (dylibPath.length == 0) return NO;
-    const char *plistCStr = (plistPath.length > 0) ? plistPath.UTF8String : NULL;
-    if (!ti_install_dylib(dylibPath.UTF8String, plistCStr)) {
-        return NO;
-    }
-    if (pid > 0) {
-        return ti_inject_into_process(pid, dylibPath.UTF8String);
-    }
-    return YES;
+    (void)dylibPath;
+    (void)plistPath;
+    (void)pid;
+    NSLog(@"[ObserverCore] Gözlem modunda tweak kurulumu/enjeksiyonu devre dışı.");
+    return NO;
 }
 
 - (BOOL)removeTweakNamed:(NSString *)tweakName {
-    if (tweakName.length == 0) return NO;
-    return ti_remove_tweak(tweakName.UTF8String);
+    (void)tweakName;
+    NSLog(@"[ObserverCore] Gözlem modunda tweak kaldırma devre dışı.");
+    return NO;
 }
 
 - (void)shutdownAndCleanup {
+    krw_cleanup();
     if (self.sandboxHandle >= 0) {
         se_release(self.sandboxHandle);
         self.sandboxHandle = -1;
     }
-    self.currentProcAddr = 0;
     pp_safe_cleanup();
 }
 
