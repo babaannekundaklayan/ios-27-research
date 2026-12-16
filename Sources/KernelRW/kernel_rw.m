@@ -520,6 +520,3 @@ void krw_cleanup(void) {
     gKernelBase = 0;
     gKernelSlide = 0;
 }
-```[cite: 25]
-
-Bu sürümle dosyayı pushlayıp archive adımını tekrar çalıştırabilir, başka bir derleme hatası çıkarsa logu paylaşabilirsiniz.
