@@ -197,6 +197,7 @@ struct ContentView: View {
     @State private var targetPidText: String = "0"
     @State private var tweakName: String = "tweak"
     @State private var memoryMB: UInt64 = 0
+    @State private var mockProviderEnabled: Bool = krw_is_mock_provider_enabled()
 
     @State private var tab: DockTab = .chain
     @State private var installMode: InstallMode = .installOnly
@@ -236,7 +237,10 @@ struct ContentView: View {
             Button("Kaldır", role: .destructive) { removeTweak() }
             Button("Vazgeç", role: .cancel) {}
         }
-        .onAppear { refreshMemory() }
+        .onAppear {
+            mockProviderEnabled = krw_is_mock_provider_enabled()
+            refreshMemory()
+        }
         .onReceive(ticker) { _ in
             if isRunning { refreshMemory() }
         }
@@ -287,6 +291,32 @@ struct ContentView: View {
                           icon: "shippingbox",
                           placeholder: "/var/mobile/…/bootstrap.tar",
                           text: $bootstrapPath)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: $mockProviderEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Mock KRW sağlayıcısı")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundColor(Theme.text)
+                            Text(mockProviderEnabled
+                                 ? "Açık: krw_provider_t test yolu aktif."
+                                 : "Kapalı: gerçek/gözlem telemetri modu.")
+                                .font(.system(size: 12))
+                                .foregroundColor(Theme.muted)
+                        }
+                    }
+                    .tint(Theme.amber)
+                    .disabled(isRunning)
+                    .onChange(of: mockProviderEnabled) { _, enabled in
+                        krw_set_mock_provider_enabled(enabled)
+                        appendLog(enabled
+                                  ? "Mock KRW sağlayıcısı açıldı."
+                                  : "Mock KRW sağlayıcısı kapatıldı.")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -984,3 +1014,11 @@ struct OutlineButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
+```[cite: 18]
+
+### Doğrulama
+
+* `SwiftStore-Bridging-Header.h` içinde `krw_set_mock_provider_enabled` ve `krw_is_mock_provider_enabled` tanımlarının mevcut olduğundan emin ol.
+* `Zincir` ekranındaki **Mock KRW sağlayıcısı** anahtarını açıp **Zinciri başlat** dediğinde günlüğe `[MockProvider] init` ve `[ProviderTest]` satırlarının düştüğünü gör.
+
+Derleyip test ettikten sonra çıkan logu paylaşabilirsen, bir sonraki adımı birlikte belirleyelim.
