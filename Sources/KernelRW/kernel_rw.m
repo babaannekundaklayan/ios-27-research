@@ -23,9 +23,14 @@
 #define OBSERVER_DEEP_PROBE_ENABLED 1
 #endif
 
-/* Genisletilmis IOKit servis, tip, secici ve sinir degeri taramasi (0 = kapali, 1 = acik) */
+/* Genisletilmis sabit servis/secici taramasi (0 = kapali, 1 = acik) */
 #ifndef OBSERVER_EXHAUSTIVE_SCAN_ENABLED
-#define OBSERVER_EXHAUSTIVE_SCAN_ENABLED 1
+#define OBSERVER_EXHAUSTIVE_SCAN_ENABLED 0
+#endif
+
+/* Tum IOService kayitlari, tip=0..8, secici=0..128 ve genis parametre taramasi (0 = kapali, 1 = acik) */
+#ifndef OBSERVER_FULL_SWEEP_ENABLED
+#define OBSERVER_FULL_SWEEP_ENABLED 1
 #endif
 
 extern mach_port_t bootstrap_port;
@@ -360,6 +365,145 @@ static uint64_t agx_map_sid(uint32_t sid,
     if (out_ac) *out_ac = ac;
     return ga;
 }
+
+#if OBSERVER_FULL_SWEEP_ENABLED
+static void probe_every_service_and_param(void) {
+    io_iterator_t iter = 0;
+    kern_return_t ikr = IOServiceGetMatchingServices(0, IOServiceMatching("IOService"), &iter);
+    if (ikr != KERN_SUCCESS || !iter) {
+        observer_log(@"[FullSweep] IOService iterator alinamadi kr=0x%x", ikr);
+        return;
+    }
+
+    uint64_t sweepVals[] = {
+        0ULL,
+        1ULL,
+        2ULL,
+        4ULL,
+        8ULL,
+        0x10ULL,
+        0x100ULL,
+        0x1000ULL,
+        0x4000ULL,
+        0x10000ULL,
+        0x100000ULL,
+        0x40000000ULL,
+        0x7FFFFFFFULL,
+        0xFFFFFFFFULL,
+        0xFFFFFF8000000000ULL,
+        0xFFFFFFFFFFFFFFFFULL
+    };
+
+    size_t sweepSizes[] = { 0, 8, 16, 64, 256, 1024 };
+    uint32_t svcCount = 0;
+    uint32_t openCount = 0;
+    uint32_t hitCount = 0;
+    const uint32_t maxHitLogs = 120;
+
+    io_service_t svc = 0;
+    while ((svc = IOIteratorNext(iter)) != 0) {
+        svcCount++;
+        io_name_t className = {0};
+        IOObjectGetClass(svc, className);
+
+        for (uint32_t openType = 0; openType <= 8; openType++) {
+            io_connect_t conn = 0;
+            kern_return_t okr = IOServiceOpen(svc, mach_task_self(), openType, &conn);
+            if (okr != KERN_SUCCESS || !conn) continue;
+            openCount++;
+
+            for (uint32_t sel = 0; sel <= 128; sel++) {
+                for (size_t vi = 0; vi < sizeof(sweepVals) / sizeof(sweepVals[0]); vi++) {
+                    uint64_t scIn[4] = {
+                        sweepVals[vi],
+                        (vi + 1 < sizeof(sweepVals) / sizeof(sweepVals[0])) ? sweepVals[vi + 1] : 0ULL,
+                        (vi > 0) ? sweepVals[vi - 1] : 0ULL,
+                        0x1ULL
+                    };
+                    uint64_t scOut[4] = {0};
+                    uint32_t scOutCnt = 4;
+                    uint8_t stOut[256] = {0};
+                    size_t stSz = sizeof(stOut);
+
+                    kern_return_t kr = IOConnectCallMethod(conn, sel, scIn, 4, NULL, 0,
+                                                           scOut, &scOutCnt, stOut, &stSz);
+
+                    uint64_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+                    memcpy(&w0, stOut + 0x00, sizeof(w0));
+                    memcpy(&w1, stOut + 0x08, sizeof(w1));
+                    memcpy(&w2, stOut + 0x10, sizeof(w2));
+                    memcpy(&w3, stOut + 0x18, sizeof(w3));
+
+                    uint64_t kva = extract_kva_candidate(scOut[0]);
+                    if (!kva) kva = extract_kva_candidate(scOut[1]);
+                    if (!kva) kva = extract_kva_candidate(w0);
+                    if (!kva) kva = extract_kva_candidate(w1);
+                    if (!kva) kva = extract_kva_candidate(w2);
+                    if (!kva) kva = extract_kva_candidate(w3);
+
+                    bool nonZero = (scOut[0] != 0 || scOut[1] != 0 || w0 != 0 || w1 != 0 || w2 != 0 || w3 != 0);
+                    bool notable = (kr != (kern_return_t)0xe00002c2 &&
+                                    kr != (kern_return_t)0xe00002bc &&
+                                    kr != (kern_return_t)0xe00002c7);
+
+                    if (kva != 0 || ((notable || nonZero) && hitCount < maxHitLogs)) {
+                        hitCount++;
+                        observer_log(@"[FullSweep:%s:t=%u:sel=%u:v=0x%llx] kr=0x%x sc=[0x%llx,0x%llx] w=[0x%llx,0x%llx] kva=0x%llx",
+                                     className, openType, sel,
+                                     (unsigned long long)sweepVals[vi],
+                                     kr, scOut[0], scOut[1], w0, w1, (unsigned long long)kva);
+                    }
+                }
+
+                for (size_t zi = 0; zi < sizeof(sweepSizes) / sizeof(sweepSizes[0]); zi++) {
+                    size_t sz = sweepSizes[zi];
+                    uint8_t *bufIn = (sz > 0) ? calloc(1, sz) : NULL;
+                    if (bufIn && sz >= 16) {
+                        *(uint64_t *)(bufIn + 0) = 0x1ULL;
+                        *(uint64_t *)(bufIn + 8) = 0xFFFFFFFFFFFFFFFFULL;
+                    }
+
+                    uint64_t scOut[2] = {0};
+                    uint32_t scOutCnt = 2;
+                    uint8_t stOut[256] = {0};
+                    size_t stSz = sizeof(stOut);
+
+                    kern_return_t kr = IOConnectCallMethod(conn, sel, NULL, 0, bufIn, sz,
+                                                           scOut, &scOutCnt, stOut, &stSz);
+                    free(bufIn);
+
+                    uint64_t w0 = 0, w1 = 0;
+                    memcpy(&w0, stOut + 0x00, sizeof(w0));
+                    memcpy(&w1, stOut + 0x08, sizeof(w1));
+
+                    uint64_t kva = extract_kva_candidate(scOut[0]);
+                    if (!kva) kva = extract_kva_candidate(w0);
+                    if (!kva) kva = extract_kva_candidate(w1);
+
+                    bool nonZero = (scOut[0] != 0 || w0 != 0 || w1 != 0);
+                    bool notable = (kr != (kern_return_t)0xe00002c2 &&
+                                    kr != (kern_return_t)0xe00002bc &&
+                                    kr != (kern_return_t)0xe00002c7);
+
+                    if (kva != 0 || ((notable || nonZero) && hitCount < maxHitLogs)) {
+                        hitCount++;
+                        observer_log(@"[FullSweep:%s:t=%u:sel=%u:sz=%zu] kr=0x%x sc0=0x%llx w=[0x%llx,0x%llx] kva=0x%llx",
+                                     className, openType, sel, sz,
+                                     kr, scOut[0], w0, w1, (unsigned long long)kva);
+                    }
+                }
+            }
+
+            IOServiceClose(conn);
+        }
+
+        IOObjectRelease(svc);
+    }
+
+    IOObjectRelease(iter);
+    observer_log(@"[FullSweep] bitti: svcs=%u opens=%u hits=%u", svcCount, openCount, hitCount);
+}
+#endif
 
 #if OBSERVER_EXHAUSTIVE_SCAN_ENABLED
 static void probe_all_services_exhaustive(void) {
@@ -904,6 +1048,10 @@ int krw_init(void) {
 
 #if OBSERVER_EXHAUSTIVE_SCAN_ENABLED
     probe_all_services_exhaustive();
+#endif
+
+#if OBSERVER_FULL_SWEEP_ENABLED
+    probe_every_service_and_param();
 #endif
 
     io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching("IOSurfaceRoot"));
