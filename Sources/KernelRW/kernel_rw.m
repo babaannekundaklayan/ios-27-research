@@ -477,19 +477,3 @@ void krw_cleanup(void) {
     gKernelBase = 0;
     gKernelSlide = 0;
 }
-```[cite: 16]
-
-### Kontrol Adımları
-
-<Steps>
-  <Step subtitle="Sources/KernelRW/kernel_rw.m" title="kernel_rw.m dosyasını güncelle ve derle">
-    `Sources/KernelRW/kernel_rw.m` içeriğini yukarıdaki kodla değiştir, değişikliği depoya gönder ve GitHub Actions arşiv adımının tamamlanmasını bekle[cite: 15, 16].
-    *Verification:* `CompileC ... kernel_rw.m` ve `Archiving project iOSResearchInterface` adımları hatasız bitmeli[cite: 15, 16].
-  </Step>
-  <Step subtitle="iPhone 14 — iOS 27.2.1" title="Gözlem turunu alıp cihaz konsol loglarını kontrol et">
-    Güncellenen derlemeyi kur, gözlem akışını çalıştır ve `[Gözlem/IOKit]` satırı ile `[ObserverKRW]` altındaki `Profil[...]`, `AGX map yanıtı` ve `Tarama bitti` satırlarını topla[cite: 14, 16].
-    *Verification:* Logda hangi `Profil` indeksinin `sid` ürettiği, eşleşen `AGX` servis adı ve `samples`/`nonZero` sayıları görünmelidir[cite: 16].
-  </Step>
-</Steps>
-
-Yeni log çıktısını paylaştığında hangi profilin ve AGX seçicisinin çalıştığını birlikte inceleyelim[cite: 14, 16].
