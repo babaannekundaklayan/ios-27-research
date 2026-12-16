@@ -121,7 +121,6 @@ struct LogEntry: Identifiable {
 // MARK: - Ana ekran
 
 struct ContentView: View {
-    // Engine durumu (orijinal alanlar korunuyor)
     @State private var logs: [LogEntry] = []
     @State private var phase: ChainPhase = .idle
     @State private var bootstrapPath: String = "/var/mobile/Media/Downloads/bootstrap.tar"
@@ -131,7 +130,6 @@ struct ContentView: View {
     @State private var tweakName: String = "tweak"
     @State private var memoryMB: UInt64 = 0
 
-    // Arayüz durumu
     @State private var tab: DockTab = .chain
     @State private var installMode: InstallMode = .installOnly
     @State private var seenCount: Int = 0
@@ -140,14 +138,15 @@ struct ContentView: View {
     @Namespace private var dockNS
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    /// Kadran bu değeri %100 kabul eder. Cihazına göre değiştirebilirsin.
     private let memoryCeilingMB: Double = 1024
 
     private var isRunning: Bool { phase == .running }
 
     var body: some View {
         ZStack {
-            Backdrop(phase: phase).ignoresSafeArea()
+            Backdrop(phase: phase)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
 
             Group {
                 switch tab {
@@ -156,8 +155,10 @@ struct ContentView: View {
                 case .log:    logScreen
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transition(.opacity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.2), value: tab)
         .safeAreaInset(edge: .bottom, spacing: 0) { dock }
         .preferredColorScheme(.dark)
@@ -534,7 +535,6 @@ struct ContentView: View {
                 entitlements: nil
             ) { msg in
                 if let msg = msg {
-                    // Engine arka plan iş parçacığından çağırır; arayüz durumu ana kuyrukta güncellenmeli.
                     DispatchQueue.main.async { appendLog(msg) }
                 }
             }
@@ -601,8 +601,6 @@ struct ContentView: View {
 
 // MARK: - Kadran: bellek footprint'i
 
-/// 72 çentikli kadran. Yanan çentik sayısı anlık footprint'in tavana oranıdır.
-/// Zincir çalışırken üzerinden bir ışık geçer.
 struct DialView: View {
     let memoryMB: UInt64
     let ceilingMB: Double
@@ -678,8 +676,6 @@ struct DialView: View {
 
 // MARK: - Zincir halkaları: durum göstergesi
 
-/// Dokuz halka. Çalışırken ışık soldan sağa akar, başarıda yeşile döner,
-/// hatada ortadaki halka kopar.
 struct ChainView: View {
     let phase: ChainPhase
 
