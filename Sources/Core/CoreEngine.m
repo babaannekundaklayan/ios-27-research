@@ -1,5 +1,4 @@
 #import "CoreEngine.h"
-#import "Hotd0gShim.h"
 #include <unistd.h>
 #include <string.h>
 #include <errno.h>
@@ -81,8 +80,7 @@ static void core_krw_log_bridge(const char *message) {
 
 - (NSString *)classifySandboxHandle:(int64_t)handle {
     if (handle < 0) return @"error";
-    if (handle == 1) return @"fallback_workspace";
-    if (handle == 2) return @"hotd0g_shim_active";
+    if (handle == 1) return @"fallback_workspace (free_profile)";
     return @"sandbox_extension_consumed";
 }
 
@@ -95,38 +93,25 @@ static void core_krw_log_bridge(const char *message) {
     [self emitLog:logCallback format:@"[Gözlem/0] Cihaz=%@ | Build=%@ | Darwin=%@ | PID=%d | UID=%d | RSS=%llu MB",
           machine, osBuild, osRelease, getpid(), getuid(), rssMB];
 
-    NSDictionary *ident = hd_identity();
-    if (ident) {
-        [self emitLog:logCallback format:@"[Gözlem/Identity] machine=%@ os=%@ build=%@ bundle=%@ pid=%@ uid=%@",
-              ident[@"machine"] ?: @"?", ident[@"os"] ?: @"?", ident[@"build"] ?: @"?",
-              ident[@"bundleID"] ?: @"?", ident[@"pid"] ?: @"?", ident[@"uid"] ?: @"?"];
-    } else {
-        [self emitLog:logCallback format:@"[Gözlem/Identity] hd_identity=nil"];
-    }
+    NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"?";
+    NSOperatingSystemVersion v = [NSProcessInfo processInfo].operatingSystemVersion;
+    NSString *osStr = [NSString stringWithFormat:@"%ld.%ld.%ld",
+                       (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion];
+
+    [self emitLog:logCallback format:@"[Gözlem/Identity] machine=%@ os=%@ build=%@ bundle=%@ pid=%d uid=%d",
+          machine, osStr, osBuild, bundleId, getpid(), getuid()];
 }
 
-- (void)logHotd0gProbeWithTarget:(NSString *)targetPath logCallback:(CoreLogCallback)logCallback {
-    NSDictionary *conn = hd_connect();
-    [self emitLog:logCallback format:@"[Gözlem/Hotd0g/Connect] ok=%@ realProto=%@ control=%@ err=%@",
-          conn[@"ok"] ?: @"?",
-          conn[@"protocolReal"] ?: @"?",
-          conn[@"control"] ?: @"?",
-          conn[@"error"] ?: @"none"];
+- (void)logWorseQueryProbeWithTarget:(NSString *)targetPath logCallback:(CoreLogCallback)logCallback {
+    const char *grpC = se_get_group();
+    NSString *grp = grpC ? [NSString stringWithUTF8String:grpC] : @"group.com.research.iosinterface";
+    NSURL *groupURL = [[NSFileManager defaultManager]
+        containerURLForSecurityApplicationGroupIdentifier:grp];
 
-    if (![conn[@"ok"] boolValue]) {
-        return;
-    }
-
-    NSDictionary *grant = hd_grant(targetPath);
-    [self emitLog:logCallback format:@"[Gözlem/Hotd0g/Grant] target=%@ ok=%@ stage=%@ cls=%@ bytes=%@ handle=%@ gained=%@ err=%@",
-          targetPath,
-          grant[@"ok"] ?: @"?",
-          grant[@"stage"] ?: @"?",
-          grant[@"tokenClass"] ?: @"?",
-          grant[@"tokenBytes"] ?: @"?",
-          grant[@"handle"] ?: @"?",
-          grant[@"gainedAccess"] ?: @"?",
-          grant[@"error"] ?: @"none"];
+    [self emitLog:logCallback format:@"[Gözlem/worse_query/Profile] target=%@ group=%@ appGroupURL=%@",
+          targetPath ?: @"/var/mobile",
+          grp,
+          groupURL ? groupURL.path : @"nil (free-profile expected)"];
 }
 
 - (void)logSandboxProbeWithTag:(NSString *)tag logCallback:(CoreLogCallback)logCallback {
@@ -156,19 +141,13 @@ static void core_krw_log_bridge(const char *message) {
         int stRet = stat(p, &st);
         int errSt = (stRet != 0) ? errno : 0;
 
-        NSDictionary *stDict = hd_status(nsPath);
-        NSString *hdSummary = stDict
-            ? [NSString stringWithFormat:@"exists=%@ r=%@ w=%@ list=%@ cnt=%@ e=%@",
-                 stDict[@"exists"] ?: @"?",
-                 stDict[@"readable"] ?: @"?",
-                 stDict[@"writable"] ?: @"?",
-                 stDict[@"listable"] ?: @"?",
-                 stDict[@"entryCount"] ?: @"?",
-                 stDict[@"errnoValue"] ?: @"?"]
-            : @"hd_status=nil";
+        struct stat lst;
+        memset(&lst, 0, sizeof(lst));
+        int lstRet = lstat(p, &lst);
+        int errLst = (lstRet != 0) ? errno : 0;
 
-        [self emitLog:logCallback format:@"[Gözlem/Sandbox/%@] %s -> R=%d(e=%d) W=%d(e=%d) stat=%d(e=%d, mode=0%o) | %@",
-              tag, p, accR, errR, accW, errW, stRet, errSt, (stRet == 0 ? st.st_mode : 0), hdSummary];
+        [self emitLog:logCallback format:@"[Gözlem/Sandbox/%@] %s -> R=%d(e=%d) W=%d(e=%d) stat=%d(e=%d, mode=0%o) lstat=%d(e=%d)",
+              tag, p, accR, errR, accW, errW, stRet, errSt, (stRet == 0 ? st.st_mode : 0), lstRet, errLst];
     }
 }
 
@@ -181,12 +160,12 @@ static void core_krw_log_bridge(const char *message) {
     po_reset_metrics();
     po_begin_timer("observer_total");
 
-    [self emitLog:logCallback format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif."];
+    [self emitLog:logCallback format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif (worse_query + ücretsiz profil)."];
     [self logSystemTelemetry:logCallback];
 
-    [self emitLog:logCallback format:@"[1/3] Sandbox öncesi erişim ve Hotd0g XPC durumu ölçülüyor..."];
+    [self emitLog:logCallback format:@"[1/3] Sandbox öncesi erişim ve worse_query profil durumu ölçülüyor..."];
     [self logSandboxProbeWithTag:@"pre" logCallback:logCallback];
-    [self logHotd0gProbeWithTarget:@"/var/mobile" logCallback:logCallback];
+    [self logWorseQueryProbeWithTarget:@"/var/mobile" logCallback:logCallback];
 
     po_begin_timer("obs_sandbox");
     self.sandboxHandle = se_init("/var/mobile");
