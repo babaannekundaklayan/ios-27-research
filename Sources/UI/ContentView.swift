@@ -539,22 +539,30 @@ struct ContentView: View {
         phase = .running
         logs.removeAll()
         seenCount = 0
-        let pathArg = bootstrapPath.trimmed
+        let rawPath = bootstrapPath.trimmed
+        let bootstrapArg: String? = rawPath.isEmpty ? nil : rawPath
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let ok = CoreEngine.shared().runFullChain(
-                withBootstrapPath: pathArg.isEmpty ? nil : pathArg,
-                entitlements: nil
-            ) { msg in
-                if let msg = msg {
-                    DispatchQueue.main.async { appendLog(msg) }
+            let engine: CoreEngine = CoreEngine.sharedEngine()
+            let onLog: CoreLogCallback = { (msg: String?) in
+                guard let msg = msg else { return }
+                DispatchQueue.main.async {
+                    appendLog(msg)
                 }
             }
 
+            let ok: Bool = engine.runFullChain(
+                withBootstrapPath: bootstrapArg,
+                entitlements: nil,
+                logCallback: onLog
+            )
+
             DispatchQueue.main.async {
-                appendLog(ok ? "Durum: Başarılı" : "Durum: Hata ile durdu")
+                let statusText = ok ? "Durum: Başarılı" : "Durum: Hata ile durdu"
+                appendLog(statusText)
                 phase = ok ? .success : .failure
-                UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .error)
+                let feedback = UINotificationFeedbackGenerator()
+                feedback.notificationOccurred(ok ? .success : .error)
             }
         }
     }
@@ -572,9 +580,10 @@ struct ContentView: View {
 
         let dylib = dylibPath.trimmed
         let plist = plistPath.trimmed
-        let ok = CoreEngine.shared().installTweak(
+        let plistArg: String? = plist.isEmpty ? nil : plist
+        let ok: Bool = CoreEngine.sharedEngine().installTweak(
             atPath: dylib,
-            plistPath: plist.isEmpty ? nil : plist,
+            plistPath: plistArg,
             targetPid: pid
         )
         appendLog(ok ? "Tweak yüklendi: \(dylib)" : "Tweak yükleme başarısız.")
@@ -584,13 +593,13 @@ struct ContentView: View {
     private func removeTweak() {
         let name = tweakName.trimmed
         guard !name.isEmpty else { return }
-        let ok = CoreEngine.shared().removeTweakNamed(name)
+        let ok: Bool = CoreEngine.sharedEngine().removeTweakNamed(name)
         appendLog(ok ? "Tweak kaldırıldı: \(name)" : "Tweak kaldırılamadı.")
         UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .error)
     }
 
     private func cleanupState() {
-        CoreEngine.shared().shutdownAndCleanup()
+        CoreEngine.sharedEngine().shutdownAndCleanup()
         logs.removeAll()
         seenCount = 0
         phase = .idle
