@@ -1,10 +1,14 @@
+name: iOSResearchInterface
+options:
+  bundleIdPrefix: com.research
+  deploymentTarget:
+    iOS: "17.0"
 targets:
   iOSResearchInterface:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
     sources:
-      - Sources
+      - path: Sources
     info:
       path: Info.plist
       properties:
@@ -13,8 +17,12 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+    entitlements:
+      path: entitlements.plist
     settings:
       base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.research.iosinterface
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_OBJC_BRIDGING_HEADER: Sources/UI/SwiftStore-Bridging-Header.h
+        CODE_SIGN_ENTITLEMENTS: entitlements.plist
