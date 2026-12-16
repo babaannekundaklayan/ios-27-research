@@ -351,6 +351,17 @@ int krw_init(void) {
     gRawGpuVa = ga;
     gAgxSpan = span;
 
+    if (ga != 0 && gF1Buf && alloc >= sizeof(uint64_t)) {
+        bool rdOk = false;
+        uint64_t gpuVal0 = raw_gpu_read64_on_buf(gF1Buf, 0, &rdOk);
+        uint64_t cpuVal0 = 0;
+        if (base && alloc >= sizeof(uint64_t)) {
+            memcpy(&cpuVal0, base, sizeof(cpuVal0));
+        }
+        observer_log(@"F1OOB rd64(delta=0): ok=%d gpuVal=0x%llx cpuVal=0x%llx",
+                     rdOk ? 1 : 0, gpuVal0, cpuVal0);
+    }
+
     if (verify_kernel_va_range(foundKva)) {
         gKernelBase = foundKva;
         gAgxVa = foundKva;
