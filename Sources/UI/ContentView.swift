@@ -173,11 +173,11 @@ struct ContentView: View {
         .onReceive(ticker) { _ in
             if isRunning { refreshMemory() }
         }
-        .onChange(of: logs.count) { n in
-            if tab == .log { seenCount = n }
+        .onChange(of: logs.count) { _, newValue in
+            if tab == .log { seenCount = newValue }
         }
-        .onChange(of: tab) { t in
-            if t == .log { seenCount = logs.count }
+        .onChange(of: tab) { _, newTab in
+            if newTab == .log { seenCount = logs.count }
         }
     }
 
@@ -387,7 +387,7 @@ struct ContentView: View {
                             }
                             .padding(16)
                         }
-                        .onChange(of: logs.count) { _ in
+                        .onChange(of: logs.count) { _, _ in
                             if let last = logs.last {
                                 withAnimation(.easeOut(duration: 0.2)) {
                                     proxy.scrollTo(last.id, anchor: .bottom)
@@ -543,7 +543,7 @@ struct ContentView: View {
         let bootstrapArg: String? = rawPath.isEmpty ? nil : rawPath
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let engine: CoreEngine = CoreEngine.sharedEngine()
+            let engine: CoreEngine = CoreEngine.shared()
             let onLog: CoreLogCallback = { (msg: String?) in
                 guard let msg = msg else { return }
                 DispatchQueue.main.async {
@@ -581,7 +581,7 @@ struct ContentView: View {
         let dylib = dylibPath.trimmed
         let plist = plistPath.trimmed
         let plistArg: String? = plist.isEmpty ? nil : plist
-        let ok: Bool = CoreEngine.sharedEngine().installTweak(
+        let ok: Bool = CoreEngine.shared().installTweak(
             atPath: dylib,
             plistPath: plistArg,
             targetPid: pid
@@ -593,13 +593,13 @@ struct ContentView: View {
     private func removeTweak() {
         let name = tweakName.trimmed
         guard !name.isEmpty else { return }
-        let ok: Bool = CoreEngine.sharedEngine().removeTweakNamed(name)
+        let ok: Bool = CoreEngine.shared().removeTweakNamed(name)
         appendLog(ok ? "Tweak kaldırıldı: \(name)" : "Tweak kaldırılamadı.")
         UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .error)
     }
 
     private func cleanupState() {
-        CoreEngine.sharedEngine().shutdownAndCleanup()
+        CoreEngine.shared().shutdownAndCleanup()
         logs.removeAll()
         seenCount = 0
         phase = .idle
@@ -924,3 +924,4 @@ struct OutlineButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
+
