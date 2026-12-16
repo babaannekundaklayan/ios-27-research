@@ -14,6 +14,7 @@
 }
 
 + (instancetype)managerWithGroup:(NSString *)group {
+    if (!group || group.length == 0) return nil;
     SymlinkManager *symlink = [[SymlinkManager alloc] init];
     NSURL *groupRoot = [symlink containerURLForSecurityApplicationGroupIdentifier:group];
     if (!groupRoot) return nil;
