@@ -194,6 +194,42 @@ static io_service_t find_agx_service(const char **out_name) {
     return 0;
 }
 
+static void probe_agx_sel8_variants(io_connect_t ac, const char *svcName, uint32_t sid) {
+    const uint32_t tags[] = { 0x82, 0x80, 0x81, 0x83, 0x0, 0x1 };
+    const uint32_t modes[] = { 0, 1, 2 };
+
+    for (size_t ti = 0; ti < sizeof(tags) / sizeof(tags[0]); ti++) {
+        for (size_t mi = 0; mi < sizeof(modes) / sizeof(modes[0]); mi++) {
+            if (ti == 0 && mi == 0) continue; /* temel (0x82, 0) zaten ana çağrıda deneniyor */
+
+            uint8_t *in = calloc(1, 0x100);
+            uint8_t *out_buf = calloc(1, 0x1000);
+            if (!in || !out_buf) {
+                free(in);
+                free(out_buf);
+                return;
+            }
+
+            *(uint32_t *)(in + 0x00) = tags[ti];
+            *(uint32_t *)(in + 0x34) = modes[mi];
+            *(uint32_t *)(in + 0x38) = sid;
+
+            size_t osz = 0x1000;
+            kern_return_t kr = IOConnectCallMethod(ac, 8, NULL, 0, in, 0x100, NULL, NULL, out_buf, &osz);
+            uint64_t ga = *(uint64_t *)(out_buf + 0x00);
+            uint64_t sp = *(uint64_t *)(out_buf + 0x28);
+
+            if (kr == KERN_SUCCESS || ga != 0 || sp != 0) {
+                observer_log(@"AGX varyant: svc=%s tag=0x%x mode=%u -> kr=0x%x osz=0x%zx ga=0x%llx span=0x%llx",
+                             svcName, tags[ti], modes[mi], kr, osz, ga, sp);
+            }
+
+            free(in);
+            free(out_buf);
+        }
+    }
+}
+
 static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, int *out_err) {
     *out_ac = 0;
     *out_span = 0;
@@ -239,6 +275,8 @@ static uint64_t agx_map(uint32_t sid, io_connect_t *out_ac, uint64_t *out_span, 
 
     observer_log(@"AGX map yanıtı: svc=%s sel=8 kr=0x%x osz=0x%zx ga=0x%llx span=0x%llx",
                  svcName, kr, osz, ga, sp);
+
+    probe_agx_sel8_variants(ac, svcName, sid);
 
     if (kr != KERN_SUCCESS || ga == 0) {
         IOServiceClose(ac);
@@ -377,12 +415,8 @@ static void scan_delta_window(int64_t startDelta,
 static uint64_t observe_kva_candidates(void) {
     uint64_t kvaCandidate = 0;
 
-    /* 1) 0x18000 ve 0x38000 kümelerinin yakın planı (bit ayrımıyla) */
     scan_delta_window(0x18000, 0x180c0, 0x8, "win18k", 24, &kvaCandidate);
     scan_delta_window(0x37fe0, 0x38040, 0x8, "win38k", 24, &kvaCandidate);
-
-    /* 2) Alt ofset sınırını kontrol etmek için 0x0..0x10000 özet taraması (0x100 adım) */
-    scan_delta_window(0x0, 0x10000, 0x100, "low10k", 24, &kvaCandidate);
 
     return kvaCandidate;
 }
