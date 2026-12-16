@@ -1014,11 +1014,3 @@ struct OutlineButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
-```[cite: 18]
-
-### Doğrulama
-
-* `SwiftStore-Bridging-Header.h` içinde `krw_set_mock_provider_enabled` ve `krw_is_mock_provider_enabled` tanımlarının mevcut olduğundan emin ol.
-* `Zincir` ekranındaki **Mock KRW sağlayıcısı** anahtarını açıp **Zinciri başlat** dediğinde günlüğe `[MockProvider] init` ve `[ProviderTest]` satırlarının düştüğünü gör.
-
-Derleyip test ettikten sonra çıkan logu paylaşabilirsen, bir sonraki adımı birlikte belirleyelim.
