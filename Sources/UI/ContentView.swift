@@ -121,16 +121,15 @@ struct LogEntry: Identifiable {
 
 // MARK: - CoreEngine köprüsü (ambiguous shared() çözümleyicisi)
 
-private protocol EngineSharedCapable: AnyObject {
-    static func shared() -> Self
-}
-
-extension CoreEngine: EngineSharedCapable {}
-
 @MainActor
 private func engineInstance() -> CoreEngine {
-    let resolved: EngineSharedCapable = CoreEngine.shared()
-    return resolved as! CoreEngine
+    let sel = NSSelectorFromString("shared")
+    guard CoreEngine.responds(to: sel),
+          let unmanaged = CoreEngine.perform(sel),
+          let obj = unmanaged.takeUnretainedValue() as? CoreEngine else {
+        fatalError("CoreEngine.shared() bulunamadı")
+    }
+    return obj
 }
 
 // MARK: - Arka plan zincir yürütücüsü
