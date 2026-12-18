@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <UIKit/UIKit.h>
 #include <errno.h>
 #include <mach/mach.h>
 #include <stdarg.h>
@@ -47,6 +48,11 @@
 /* Salt-okunur yuzey + cevre denetimi ve JSON/MD rapor cikti entegrasyonu */
 #ifndef OBSERVER_SURFACE_AUDIT_ENABLED
 #define OBSERVER_SURFACE_AUDIT_ENABLED 1
+#endif
+
+/* Rapor yazildiginda iOS Paylasim Sayfasini (AirDrop/Files) otomatik ac (1 = acik, 0 = kapali) */
+#ifndef OBSERVER_AUTO_PRESENT_SHARE_SHEET
+#define OBSERVER_AUTO_PRESENT_SHARE_SHEET 1
 #endif
 
 typedef struct {
@@ -106,6 +112,7 @@ static const uint64_t kMockKernelSlide = 0x0000000000000000ULL;
 static void observer_log(NSString *fmt, ...);
 const char *krw_get_last_audit_json_path(void);
 const char *krw_get_last_audit_md_path(void);
+void krw_share_last_audit_files(void);
 
 static int mock_provider_init(uint64_t *out_kbase, uint64_t *out_kslide) {
     if (out_kbase) *out_kbase = kMockKernelBase;
@@ -184,6 +191,89 @@ static void observer_log(NSString *fmt, ...) {
         NSString *tagged = [NSString stringWithFormat:@"[ObserverKRW] %@", msg];
         cb(tagged.UTF8String);
     }
+}
+
+/* =========================================================================
+ * DOCUMENTS DISA AKTARIM & PAYLASIM YARDIMCISI (Files + UIActivityViewController)
+ * ========================================================================= */
+static UIViewController *find_topmost_view_controller(void) {
+    UIWindow *keyWin = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        if (ws.activationState == UISceneActivationStateForegroundActive ||
+            ws.activationState == UISceneActivationStateForegroundInactive) {
+            for (UIWindow *w in ws.windows) {
+                if (w.isKeyWindow) { keyWin = w; break; }
+            }
+            if (!keyWin && ws.windows.count > 0) keyWin = ws.windows.firstObject;
+            if (keyWin) break;
+        }
+    }
+    UIViewController *vc = keyWin.rootViewController;
+    while (vc.presentedViewController) {
+        vc = vc.presentedViewController;
+    }
+    return vc;
+}
+
+static void ensure_documents_exposed_and_verified(NSString *docDir) {
+    if (!docDir.length) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:docDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSDictionary *info = NSBundle.mainBundle.infoDictionary;
+    BOOL fileSharing = [info[@"UIFileSharingEnabled"] boolValue];
+    BOOL openInPlace = [info[@"LSSupportsOpeningDocumentsInPlace"] boolValue];
+
+    /* Dosyalar uygulamasinin klasoru hemen indekslemesi icin sabit readme/latest dosyalari */
+    NSString *markerPath = [docDir stringByAppendingPathComponent:@"_DOCUMENTS_EXPOSED.txt"];
+    NSString *markerText = [NSString stringWithFormat:
+        @"ObserverKRW Documents Export Active\n"
+        @"UIFileSharingEnabled=%d\n"
+        @"LSSupportsOpeningDocumentsInPlace=%d\n"
+        @"Path=%@\n",
+        fileSharing ? 1 : 0, openInPlace ? 1 : 0, docDir];
+    [markerText writeToFile:markerPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+    observer_log(@"[DocumentsExport] dir=%@ UIFileSharingEnabled=%d LSSupportsOpeningDocumentsInPlace=%d",
+                 docDir, fileSharing ? 1 : 0, openInPlace ? 1 : 0);
+}
+
+void krw_share_last_audit_files(void) {
+    NSMutableArray<NSURL *> *items = [NSMutableArray array];
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    if (gLastAuditJsonPath[0]) {
+        NSString *jp = [NSString stringWithUTF8String:gLastAuditJsonPath];
+        if ([fm fileExistsAtPath:jp]) [items addObject:[NSURL fileURLWithPath:jp]];
+    }
+    if (gLastAuditMdPath[0]) {
+        NSString *mp = [NSString stringWithUTF8String:gLastAuditMdPath];
+        if ([fm fileExistsAtPath:mp]) [items addObject:[NSURL fileURLWithPath:mp]];
+    }
+    if (items.count == 0) {
+        observer_log(@"[DocumentsExport] Paylasilacak rapor dosyasi bulunamadi.");
+        return;
+    }
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *topVC = find_topmost_view_controller();
+        if (!topVC) {
+            observer_log(@"[DocumentsExport] Aktif UIViewController bulunamadi; dosyalar Documents icinde hazir.");
+            return;
+        }
+        UIActivityViewController *avc = [[UIActivityViewController alloc] initWithActivityItems:items
+                                                                          applicationActivities:nil];
+        if (avc.popoverPresentationController) {
+            avc.popoverPresentationController.sourceView = topVC.view;
+            avc.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(topVC.view.bounds),
+                                                                      CGRectGetMidY(topVC.view.bounds),
+                                                                      1.0, 1.0);
+        }
+        [topVC presentViewController:avc animated:YES completion:nil];
+        observer_log(@"[DocumentsExport] Paylasim sayfasi acildi (%lu dosya).", (unsigned long)items.count);
+    });
 }
 
 uint64_t krw_get_kernel_base(void) { return gKernelBase; }
@@ -404,8 +494,12 @@ static void run_injected_surface_audit_and_report(void) {
 
     NSString *ts = [NSString stringWithFormat:@"%.0f", [[NSDate date] timeIntervalSince1970]];
     NSString *docDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject ?: NSTemporaryDirectory();
-    NSString *jsonPath = [docDir stringByAppendingPathComponent:[NSString stringWithFormat:@"surface_audit_%@.json", ts]];
-    NSString *mdPath   = [docDir stringByAppendingPathComponent:[NSString stringWithFormat:@"surface_audit_%@.md", ts]];
+    ensure_documents_exposed_and_verified(docDir);
+
+    NSString *jsonPath       = [docDir stringByAppendingPathComponent:[NSString stringWithFormat:@"surface_audit_%@.json", ts]];
+    NSString *mdPath         = [docDir stringByAppendingPathComponent:[NSString stringWithFormat:@"surface_audit_%@.md", ts]];
+    NSString *latestJsonPath = [docDir stringByAppendingPathComponent:@"SurfaceAudit_Latest.json"];
+    NSString *latestMdPath   = [docDir stringByAppendingPathComponent:@"SurfaceAudit_Latest.md"];
 
     NSDictionary *reportObj = @{
         @"timestamp": ts,
@@ -422,6 +516,7 @@ static void run_injected_surface_audit_and_report(void) {
                                                        options:NSJSONWritingPrettyPrinted
                                                          error:&jsonErr];
     if (jsonData && [jsonData writeToFile:jsonPath atomically:YES]) {
+        [jsonData writeToFile:latestJsonPath atomically:YES];
         strlcpy(gLastAuditJsonPath, jsonPath.UTF8String, sizeof(gLastAuditJsonPath));
     }
 
@@ -468,6 +563,7 @@ static void run_injected_surface_audit_and_report(void) {
     }
 
     if ([md writeToFile:mdPath atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+        [md writeToFile:latestMdPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
         strlcpy(gLastAuditMdPath, mdPath.UTF8String, sizeof(gLastAuditMdPath));
     }
 
@@ -502,6 +598,10 @@ static void run_injected_surface_audit_and_report(void) {
                  (unsigned long)absentCount,
                  jsonPath,
                  mdPath);
+
+#if OBSERVER_AUTO_PRESENT_SHARE_SHEET
+    krw_share_last_audit_files();
+#endif
 }
 #endif
 
