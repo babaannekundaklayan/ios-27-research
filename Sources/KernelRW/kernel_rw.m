@@ -1,14 +1,23 @@
 #import <Foundation/Foundation.h>
-#import <IOKit/IOKitLib.h>
-#import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
+#include <errno.h>
 #include <mach/mach.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <stdarg.h>
-#include <string.h>
-#include "kernel_rw.h"
-#include "PanicPrevention.h"
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnon-modular-include-in-framework-module"
+#pragma clang diagnostic ignored "-Wquoted-include-in-framework-header"
+#import <IOKit/IOKitLib.h>
+#import <IOSurface/IOSurfaceRef.h>
+#import "kernel_rw.h"
+#import "PanicPrevention.h"
+#pragma clang diagnostic pop
 
 /* Mock krw_provider_t test modu (0 = kapali, 1 = acik) */
 #ifndef OBSERVER_MOCK_PROVIDER_ENABLED
@@ -95,6 +104,8 @@ static const uint64_t kMockKernelBase = 0xFFFFFF8000004000ULL;
 static const uint64_t kMockKernelSlide = 0x0000000000000000ULL;
 
 static void observer_log(NSString *fmt, ...);
+const char *krw_get_last_audit_json_path(void);
+const char *krw_get_last_audit_md_path(void);
 
 static int mock_provider_init(uint64_t *out_kbase, uint64_t *out_kslide) {
     if (out_kbase) *out_kbase = kMockKernelBase;
@@ -212,6 +223,10 @@ static const char *classify_io_status(kern_return_t kr) {
     return "OTHER_ERR";
 }
 
+static NSString *cstr_to_nsstring(const char *s) {
+    return s ? [NSString stringWithUTF8String:s] : @"UNKNOWN";
+}
+
 /* =========================================================================
  * ENJEKTE EDILEN MODUL: SurfaceAudit (IOKit + Komsu Servis + Sandbox Rapor)
  * ========================================================================= */
@@ -314,7 +329,7 @@ static void run_injected_surface_audit_and_report(void) {
         for (uint32_t t = 0; t <= 4; t++) {
             io_connect_t c = 0;
             kern_return_t okr = IOServiceOpen(svc, mach_task_self(), t, &c);
-            const char *st = classify_io_status(okr);
+            NSString *stStr = cstr_to_nsstring(classify_io_status(okr));
             NSDictionary *shapeInfo = @{};
             if (okr == KERN_SUCCESS && c) {
                 shapeInfo = probe_selector_shape_summary(c);
@@ -326,7 +341,7 @@ static void run_injected_surface_audit_and_report(void) {
             [openTypes addObject:@{
                 @"type": @(t),
                 @"kr": [NSString stringWithFormat:@"0x%x", okr],
-                @"status": @(st),
+                @"status": stStr,
                 @"shape": shapeInfo
             }];
         }
@@ -380,7 +395,7 @@ static void run_injected_surface_audit_and_report(void) {
     NSString *ts = [NSString stringWithFormat:@"%.0f", [[NSDate date] timeIntervalSince1970]];
     NSString *docDir = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject ?: NSTemporaryDirectory();
     NSString *jsonPath = [docDir stringByAppendingPathComponent:[NSString stringWithFormat:@"surface_audit_%@.json", ts]];
-    NSString *mdPath   = [docDir stringByAppendingPathComponent:[NSStringWithFormat:@"surface_audit_%@.md", ts]];
+    NSString *mdPath   = [docDir stringByAppendingPathComponent:[NSString stringWithFormat:@"surface_audit_%@.md", ts]];
 
     NSDictionary *reportObj = @{
         @"timestamp": ts,
@@ -549,11 +564,11 @@ static NSString *build_matrix_surface_xml(surface_matrix_spec_t spec) {
                 "<key>IOSurfaceWidth</key><integer>%lld</integer>"
                 "<key>IOSurfaceHeight</key><integer>%lld</integer>"
                 "<key>IOSurfaceBytesPerElement</key><integer>%lld</integer>"
-                "<key>IOSurfaceBytesPerRow</key><integer>%lld</integer>"
                 "<key>IOSurfacePixelFormat</key><integer>%lld</integer>"
+                "<key>IOSurfaceBytesPerRow</key><integer>%lld</integer>"
                 "</dict></plist>\n",
                 (long long)spec.width, (long long)spec.height,
-                (long long)spec.bpe, (long long)spec.bpr, (long long)spec.pixelFormat];
+                (long long)spec.bpe, (long long)spec.pixelFormat, (long long)spec.bpr];
     }
     return [NSString stringWithFormat:
             @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -1074,6 +1089,7 @@ static uint64_t raw_gpu_read64_on_buf(id<MTLBuffer> buf, int64_t delta, bool *ou
 }
 
 static uint64_t scan_window_deltas(id<MTLBuffer> buf, void *cpuBase, size_t allocSize, uint64_t span) {
+    (void)cpuBase;
     if (!buf || !gRd64Pso || !gQueue || !gScratchOutBuf) return 0;
 
     int64_t baseDeltas[] = {
@@ -1126,6 +1142,7 @@ static uint64_t scan_window_deltas(id<MTLBuffer> buf, void *cpuBase, size_t allo
 }
 
 static uint64_t scan_boundary_neighbors(id<MTLBuffer> buf, void *cpuBase, size_t allocSize, uint64_t span) {
+    (void)cpuBase;
     if (!buf || !gRd64Pso || !gQueue || !gScratchOutBuf) return 0;
 
     int64_t fineOffsets[] = {
