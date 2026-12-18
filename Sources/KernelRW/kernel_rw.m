@@ -50,6 +50,11 @@
 #define OBSERVER_SURFACE_AUDIT_ENABLED 1
 #endif
 
+/* Odakli secici (sel 0..64) ve registry fark raporu (0 = kapali, 1 = acik) */
+#ifndef OBSERVER_FOCUSED_DIFF_ENABLED
+#define OBSERVER_FOCUSED_DIFF_ENABLED 1
+#endif
+
 /* Rapor yazildiginda iOS Paylasim Sayfasini (AirDrop/Files) otomatik ac (1 = acik, 0 = kapali) */
 #ifndef OBSERVER_AUTO_PRESENT_SHARE_SHEET
 #define OBSERVER_AUTO_PRESENT_SHARE_SHEET 1
@@ -226,7 +231,6 @@ static void ensure_documents_exposed_and_verified(NSString *docDir) {
     BOOL fileSharing = [info[@"UIFileSharingEnabled"] boolValue];
     BOOL openInPlace = [info[@"LSSupportsOpeningDocumentsInPlace"] boolValue];
 
-    /* Dosyalar uygulamasinin klasoru hemen indekslemesi icin sabit readme/latest dosyalari */
     NSString *markerPath = [docDir stringByAppendingPathComponent:@"_DOCUMENTS_EXPOSED.txt"];
     NSString *markerText = [NSString stringWithFormat:
         @"ObserverKRW Documents Export Active\n"
@@ -318,7 +322,7 @@ static NSString *cstr_to_nsstring(const char *s) {
 }
 
 /* =========================================================================
- * ENJEKTE EDILEN MODUL: SurfaceAudit (IOKit + Komsu Servis + Sandbox Rapor)
+ * ENJEKTE EDILEN MODUL: SurfaceAudit + Focused Diff (sel 0..64 & Registry)
  * ========================================================================= */
 #if OBSERVER_SURFACE_AUDIT_ENABLED
 static void collect_neighbor_classes(io_service_t svc, const io_name_t plane,
@@ -376,6 +380,123 @@ static NSDictionary *probe_selector_shape_summary(io_connect_t conn) {
         @"sample_sels": hits
     };
 }
+
+#if OBSERVER_FOCUSED_DIFF_ENABLED
+static NSDictionary *probe_selector_window_readonly(io_connect_t conn, uint32_t maxSel) {
+    uint32_t okCnt = 0, badArgCnt = 0, gateCnt = 0, otherCnt = 0;
+    NSMutableArray<NSNumber *> *activeSels = [NSMutableArray array];
+
+    for (uint32_t sel = 0; sel <= maxSel; sel++) {
+        uint64_t scOut[2] = {0};
+        uint32_t scCnt = 2;
+        uint8_t stOut[32] = {0};
+        size_t stSz = sizeof(stOut);
+        kern_return_t kr = IOConnectCallMethod(conn, sel, NULL, 0, NULL, 0,
+                                               scOut, &scCnt, stOut, &stSz);
+        if (kr == KERN_SUCCESS) {
+            okCnt++;
+            if (activeSels.count < 12) [activeSels addObject:@(sel)];
+        } else if (kr == (kern_return_t)0xe00002c2) {
+            badArgCnt++;
+        } else if (kr == (kern_return_t)0xe00002bc ||
+                   kr == (kern_return_t)0xe00002bd ||
+                   kr == (kern_return_t)0xe00002e2) {
+            gateCnt++;
+        } else {
+            otherCnt++;
+        }
+    }
+
+    return @{
+        @"ok": @(okCnt),
+        @"bad_arg": @(badArgCnt),
+        @"gated": @(gateCnt),
+        @"other": @(otherCnt),
+        @"active_sample": activeSels
+    };
+}
+
+static NSDictionary *inspect_registry_keys_summary(io_service_t svc) {
+    CFMutableDictionaryRef props = NULL;
+    if (IORegistryEntryCreateCFProperties(svc, &props, kCFAllocatorDefault, 0) != KERN_SUCCESS || !props) {
+        return @{ @"key_count": @0, @"sample_keys": @[] };
+    }
+    NSDictionary *dict = (__bridge_transfer NSDictionary *)props;
+    NSArray *allKeys = dict.allKeys ?: @[];
+    NSUInteger limit = MIN((NSUInteger)8, allKeys.count);
+    NSArray *sample = [allKeys subarrayWithRange:NSMakeRange(0, limit)];
+    return @{
+        @"key_count": @(allKeys.count),
+        @"sample_keys": sample
+    };
+}
+
+static void run_focused_selector_and_registry_diff(NSMutableDictionary *reportObj, NSMutableString *md) {
+    NSArray<NSString *> *focusServices = @[ @"IOMobileFramebuffer", @"AppleJPEGDriver" ];
+    NSMutableArray *focusResults = [NSMutableArray array];
+
+    for (NSString *svcName in focusServices) {
+        io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching(svcName.UTF8String));
+        if (!svc) continue;
+
+        NSMutableArray *typeMaps = [NSMutableArray array];
+        for (uint32_t t = 0; t <= 4; t++) {
+            io_connect_t conn = 0;
+            kern_return_t okr = IOServiceOpen(svc, mach_task_self(), t, &conn);
+            if (okr == KERN_SUCCESS && conn) {
+                [typeMaps addObject:@{
+                    @"type": @(t),
+                    @"open_kr": @"0x0",
+                    @"sel_0_64": probe_selector_window_readonly(conn, 64)
+                }];
+                IOServiceClose(conn);
+            } else {
+                [typeMaps addObject:@{
+                    @"type": @(t),
+                    @"open_kr": [NSString stringWithFormat:@"0x%x", okr]
+                }];
+            }
+        }
+        IOObjectRelease(svc);
+        [focusResults addObject:@{ @"service": svcName, @"types": typeMaps }];
+    }
+
+    NSArray<NSString *> *diffServices = @[ @"AppleAVE2Driver", @"AppleSEPManager" ];
+    NSMutableArray *regDiffs = [NSMutableArray array];
+    for (NSString *svcName in diffServices) {
+        io_service_t svc = IOServiceGetMatchingService(0, IOServiceMatching(svcName.UTF8String));
+        if (!svc) continue;
+        [regDiffs addObject:@{
+            @"service": svcName,
+            @"registry": inspect_registry_keys_summary(svc)
+        }];
+        IOObjectRelease(svc);
+    }
+
+    reportObj[@"focused_selector_maps"] = focusResults;
+    reportObj[@"registry_gate_diffs"] = regDiffs;
+
+    [md appendString:@"\n## Focused Selector & Registry Diff\n\n"];
+    for (NSDictionary *entry in regDiffs) {
+        NSDictionary *reg = entry[@"registry"];
+        [md appendFormat:@"- **%@**: keys=%@ sample=%@\n",
+         entry[@"service"], reg[@"key_count"],
+         [(NSArray *)reg[@"sample_keys"] componentsJoinedByString:@", "]];
+    }
+    for (NSDictionary *svcMap in focusResults) {
+        for (NSDictionary *tm in svcMap[@"types"] ?: @[]) {
+            NSDictionary *sw = tm[@"sel_0_64"];
+            if (!sw) continue;
+            [md appendFormat:@"- **%@** (t=%@): ok=%@ bad_arg=%@ gated=%@ other=%@\n",
+             svcMap[@"service"], tm[@"type"],
+             sw[@"ok"], sw[@"bad_arg"], sw[@"gated"], sw[@"other"]];
+        }
+    }
+
+    observer_log(@"[FocusedDiff] services=%lu reg_diffs=%lu",
+                 (unsigned long)focusResults.count, (unsigned long)regDiffs.count);
+}
+#endif
 
 static bool is_zero_kr_string(NSString *krStr) {
     if (![krStr isKindOfClass:[NSString class]]) return false;
@@ -501,7 +622,7 @@ static void run_injected_surface_audit_and_report(void) {
     NSString *latestJsonPath = [docDir stringByAppendingPathComponent:@"SurfaceAudit_Latest.json"];
     NSString *latestMdPath   = [docDir stringByAppendingPathComponent:@"SurfaceAudit_Latest.md"];
 
-    NSDictionary *reportObj = @{
+    NSMutableDictionary *reportObj = [@{
         @"timestamp": ts,
         @"mode": @"read_only_observer_worse_query",
         @"kbase": @(gKernelBase),
@@ -509,16 +630,7 @@ static void run_injected_surface_audit_and_report(void) {
         @"gpu_span": @(gAgxSpan),
         @"services": serviceEntries,
         @"paths": pathEntries
-    };
-
-    NSError *jsonErr = nil;
-    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:reportObj
-                                                       options:NSJSONWritingPrettyPrinted
-                                                         error:&jsonErr];
-    if (jsonData && [jsonData writeToFile:jsonPath atomically:YES]) {
-        [jsonData writeToFile:latestJsonPath atomically:YES];
-        strlcpy(gLastAuditJsonPath, jsonPath.UTF8String, sizeof(gLastAuditJsonPath));
-    }
+    } mutableCopy];
 
     NSMutableString *md = [NSMutableString stringWithFormat:
         @"# Surface & Neighbor Audit Report\n\n"
@@ -560,6 +672,19 @@ static void run_injected_surface_audit_and_report(void) {
          [p[@"w_ok"] boolValue] ? 1 : 0,
          [p[@"stat_ok"] boolValue] ? 1 : 0,
          p[@"mode"]];
+    }
+
+#if OBSERVER_FOCUSED_DIFF_ENABLED
+    run_focused_selector_and_registry_diff(reportObj, md);
+#endif
+
+    NSError *jsonErr = nil;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:reportObj
+                                                       options:NSJSONWritingPrettyPrinted
+                                                         error:&jsonErr];
+    if (jsonData && [jsonData writeToFile:jsonPath atomically:YES]) {
+        [jsonData writeToFile:latestJsonPath atomically:YES];
+        strlcpy(gLastAuditJsonPath, jsonPath.UTF8String, sizeof(gLastAuditJsonPath));
     }
 
     if ([md writeToFile:mdPath atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
