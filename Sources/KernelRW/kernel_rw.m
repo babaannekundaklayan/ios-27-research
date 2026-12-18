@@ -287,6 +287,16 @@ static NSDictionary *probe_selector_shape_summary(io_connect_t conn) {
     };
 }
 
+static bool is_zero_kr_string(NSString *krStr) {
+    if (![krStr isKindOfClass:[NSString class]]) return false;
+    unsigned long long parsed = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:krStr];
+    if ([scanner scanHexLongLong:&parsed] && scanner.isAtEnd) {
+        return (parsed == 0ULL);
+    }
+    return [krStr isEqualToString:@"0x0"];
+}
+
 static void run_injected_surface_audit_and_report(void) {
     NSArray<NSString *> *targets = @[
         @"AGXAcceleratorG14", @"AGXAcceleratorG14P", @"AGXAcceleratorG15",
@@ -460,6 +470,31 @@ static void run_injected_surface_audit_and_report(void) {
     if ([md writeToFile:mdPath atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
         strlcpy(gLastAuditMdPath, mdPath.UTF8String, sizeof(gLastAuditMdPath));
     }
+
+    NSMutableArray<NSString *> *confirmedSummaries = [NSMutableArray array];
+    for (NSDictionary *entry in serviceEntries) {
+        if (![entry[@"status"] isEqualToString:@"CONFIRMED_OPEN"]) continue;
+
+        NSMutableArray<NSString *> *okTypes = [NSMutableArray array];
+        for (NSDictionary *ot in entry[@"open_types"] ?: @[]) {
+            if (is_zero_kr_string(ot[@"kr"])) {
+                [okTypes addObject:[NSString stringWithFormat:@"t=%@", ot[@"type"]]];
+            }
+        }
+
+        NSArray *nbrs = entry[@"neighbors"] ?: @[];
+        NSString *nbrPreview = (nbrs.count > 0)
+            ? [[nbrs subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)3, nbrs.count))] componentsJoinedByString:@"/"]
+            : @"-";
+
+        [confirmedSummaries addObject:[NSString stringWithFormat:@"%@(%@,%@)",
+                                      entry[@"service"],
+                                      okTypes.count ? [okTypes componentsJoinedByString:@"|"] : @"none",
+                                      nbrPreview]];
+    }
+
+    observer_log(@"[SurfaceAudit/Confirmed] %@",
+                 confirmedSummaries.count ? [confirmedSummaries componentsJoinedByString:@"; "] : @"none");
 
     observer_log(@"[SurfaceAudit] confirmed=%lu gated=%lu absent/other=%lu json=%@ md=%@",
                  (unsigned long)confirmedCount,
