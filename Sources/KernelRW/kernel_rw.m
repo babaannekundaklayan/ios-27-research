@@ -1471,6 +1471,10 @@ static void run_custom_provider_smoke_test(void) {
 int krw_init(void) {
     sync_mock_provider_state();
 
+    if (gKernelBase == 0 && gCustomProvider == NULL) {
+        observer_log(@"EnvReadiness: KBase=0, customProvider=none (salt-okunur gozlem/fallback).");
+    }
+
     if (gKernelBase != 0 && verify_kernel_va_range(gKernelBase)) return KRW_SUCCESS;
 
     if (gCustomProvider != NULL && gCustomProvider->init != NULL) {
@@ -1620,6 +1624,8 @@ int krw_init(void) {
 #if OBSERVER_SURFACE_AUDIT_ENABLED
     run_injected_surface_audit_and_report();
 #endif
+    if (gSurf) { CFRelease(gSurf); gSurf = NULL; }
+    if (gAgxConn) { IOServiceClose(gAgxConn); gAgxConn = 0; }
     return KRW_ERR_NO_KVA_LEAK;
 }
 
@@ -1632,7 +1638,11 @@ uint64_t kread64(uint64_t kaddr) {
         return val;
     }
 
-    if (!gF1Buf || !gRd64Pso || !gQueue || gAgxVa == 0) return 0;
+    if (!gF1Buf || !gRd64Pso || !gQueue || gAgxVa == 0) {
+        observer_log(@"kread64: GPU/KVA tabani hazir degil (gAgxVa=0x%llx), 0 donuyor.",
+                     (unsigned long long)gAgxVa);
+        return 0;
+    }
     if (!pp_validate_kernel_address(kaddr)) return 0;
     if (!pp_acquire_execution_lock()) return 0;
 
