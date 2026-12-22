@@ -1,9 +1,9 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <UIKit/UIKit.h>
+#import <TargetConditionals.h>
 #include <errno.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,6 +11,62 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+#include <mach/vm_map.h>
+#include <mach/vm_region.h>
+
+#ifndef KERNEL_RW_MACH_VM_TYPES_DEFINED
+#define KERNEL_RW_MACH_VM_TYPES_DEFINED
+typedef uint64_t mach_vm_address_t;
+typedef uint64_t mach_vm_size_t;
+#endif
+
+__attribute__((weak_import))
+extern kern_return_t mach_vm_region(
+    vm_map_t target_task,
+    mach_vm_address_t *address,
+    mach_vm_size_t *size,
+    vm_region_flavor_t flavor,
+    vm_region_info_t info,
+    mach_msg_type_number_t *infoCnt,
+    mach_port_t *object_name
+);
+#else
+#include <mach/mach_vm.h>
+#endif
+
+static inline kern_return_t krw_mach_vm_region(
+    vm_map_t target_task,
+    mach_vm_address_t *address,
+    mach_vm_size_t *size,
+    vm_region_flavor_t flavor,
+    vm_region_info_t info,
+    mach_msg_type_number_t *infoCnt,
+    mach_port_t *object_name
+) {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    if (mach_vm_region != NULL) {
+        return mach_vm_region(target_task, address, size, flavor, info, infoCnt, object_name);
+    }
+    vm_address_t legacy_addr = (vm_address_t)(*address);
+    vm_size_t legacy_size = (vm_size_t)(*size);
+    kern_return_t kr = vm_region_64(
+        target_task,
+        &legacy_addr,
+        &legacy_size,
+        flavor,
+        info,
+        infoCnt,
+        object_name
+    );
+    *address = (mach_vm_address_t)legacy_addr;
+    *size = (mach_vm_size_t)legacy_size;
+    return kr;
+#else
+    return mach_vm_region(target_task, address, size, flavor, info, infoCnt, object_name);
+#endif
+}
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wnon-modular-include-in-framework-module"
@@ -1628,13 +1684,13 @@ int krw_init(void) {
         mach_msg_type_number_t infoCnt = VM_REGION_BASIC_INFO_COUNT_64;
         mach_port_t objName = MACH_PORT_NULL;
 
-        kern_return_t vmKr = mach_vm_region(mach_task_self(),
-                                            &regionAddr,
-                                            &regionSize,
-                                            VM_REGION_BASIC_INFO_64,
-                                            (vm_region_info_t)&regionInfo,
-                                            &infoCnt,
-                                            &objName);
+        kern_return_t vmKr = krw_mach_vm_region(mach_task_self(),
+                                                &regionAddr,
+                                                &regionSize,
+                                                VM_REGION_BASIC_INFO_64,
+                                                (vm_region_info_t)&regionInfo,
+                                                &infoCnt,
+                                                &objName);
         if (objName != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), objName);
 
         if (vmKr == KERN_SUCCESS) {
