@@ -114,6 +114,9 @@ static uint64_t gAgxVa = 0;
 static uint64_t gRawGpuVa = 0;
 static uint64_t gAgxSpan = 0;
 
+/* Varyant bazli havuz analizi icin son AGX kelimelerini saklar */
+static uint64_t gLastWords[6] = {0};
+
 static const krw_provider_t *gCustomProvider = NULL;
 static krw_log_callback_t gKrwLogCb = NULL;
 static uint64_t gKernelBase = 0;
@@ -942,6 +945,8 @@ static uint64_t agx_map_sid(uint32_t sid,
     if (out_kva_cand) *out_kva_cand = 0;
     if (out_kr) *out_kr = KERN_FAILURE;
 
+    memset(gLastWords, 0, sizeof(gLastWords));
+
     const char *svcName = "none";
     io_service_t agx = find_agx_service(&svcName);
     if (!agx) return 0;
@@ -976,6 +981,9 @@ static uint64_t agx_map_sid(uint32_t sid,
         *(uint64_t *)(out_buf + 0x20),
         *(uint64_t *)(out_buf + 0x28)
     };
+
+    for (int i = 0; i < 6; i++) gLastWords[i] = words[i];
+
     observer_log(@"[AGXMap:sid=%u] kr=0x%x osz=0x%zx w=[0x%llx,0x%llx,0x%llx,0x%llx,0x%llx,0x%llx]",
                  sid, kr, osz, words[0], words[1], words[2], words[3], words[4], words[5]);
     log_agx_word_details(sid, words);
@@ -1592,6 +1600,14 @@ int krw_init(void) {
             records[recordCount].gaValid = (ga != 0);
             recordCount++;
         }
+
+        observer_log(@"[PoolTest] Var=%s | Sid=%u | Kr=0x%x | Ga=0x%llx | Span=0x%llx | W=[0x%llx,0x%llx,0x%llx,0x%llx,0x%llx,0x%llx]",
+                     var.tag ? var.tag : "unknown", sid, mapKr,
+                     (unsigned long long)ga, (unsigned long long)span,
+                     (unsigned long long)gLastWords[0], (unsigned long long)gLastWords[1],
+                     (unsigned long long)gLastWords[2], (unsigned long long)gLastWords[3],
+                     (unsigned long long)gLastWords[4], (unsigned long long)gLastWords[5]);
+
         if (cand != 0 && foundKva == 0) foundKva = cand;
 
         id<MTLBuffer> tmpBuf = nil;
