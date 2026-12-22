@@ -1680,4 +1680,3 @@ void krw_cleanup(void) {
     gAgxVa = 0; gRawGpuVa = 0; gAgxSpan = 0;
     gKernelBase = 0; gKernelSlide = 0;
 }
-```[cite: 1]
