@@ -1714,4 +1714,3 @@ void krw_cleanup(void) {
     memset(records, 0, sizeof(records));
     recordCount = 0;
 }
-```[cite: 9]
