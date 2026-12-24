@@ -12,7 +12,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/proc_info.h>
+#if defined(__has_include)
+#  if __has_include(<sys/proc_info.h>)
+#    include <sys/proc_info.h>
+#  elif __has_include(<libproc.h>)
+#    include <libproc.h>
+#  endif
+#else
+#  include <sys/proc_info.h>
+#endif
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
