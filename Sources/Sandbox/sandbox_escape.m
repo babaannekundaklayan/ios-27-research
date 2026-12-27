@@ -96,9 +96,9 @@ static int64_t run_worse_query_container_step(NSString *groupId) {
         }
     }
 
-#if __has_include(<xpc/xpc.h>)
-    if (identifier) xpc_release(identifier);
-#endif
+    // ARC altında xpc_object_t OS_xpc_object olarak yönetilir; manuel xpc_release ARC hatası verir.
+    identifier = nil;
+
     query_free(query);
     dlclose(mgr);
     return outHandle;
