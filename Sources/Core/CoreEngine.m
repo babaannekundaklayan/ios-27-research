@@ -5,34 +5,41 @@
 #include <sys/sysctl.h>
 #include <sys/stat.h>
 #include <mach/mach.h>
+#import <os/lock.h>
 
 #import "sandbox_escape.h"
 #import "kernel_rw.h"
 #import "PanicPrevention.h"
 #import "PerformanceOptimization.h"
 
-typedef void (*krw_log_callback_t)(const char * _Nullable message);
-
-extern void krw_set_log_callback(krw_log_callback_t _Nullable cb);
-extern int krw_init(void);
-extern uint64_t krw_get_agx_va(void);
-extern uint64_t krw_get_agx_span(void);
-extern uint64_t krw_get_kernel_base(void);
-extern uint64_t kread64(uint64_t va);
-extern void krw_cleanup(void);
-
 static __weak CoreEngine *gActiveCoreEngine = nil;
 static CoreLogCallback gActiveKrwLogCallback = nil;
+static os_unfair_lock gCoreLogLock = OS_UNFAIR_LOCK_INIT;
+
+static void set_active_krw_log_callback(nullable CoreLogCallback cb) {
+    CoreLogCallback copied = cb ? [cb copy] : nil;
+    os_unfair_lock_lock(&gCoreLogLock);
+    gActiveKrwLogCallback = copied;
+    os_unfair_lock_unlock(&gCoreLogLock);
+}
+
+static nullable CoreLogCallback copy_active_krw_log_callback(void) {
+    os_unfair_lock_lock(&gCoreLogLock);
+    CoreLogCallback copied = gActiveKrwLogCallback ? [gActiveKrwLogCallback copy] : nil;
+    os_unfair_lock_unlock(&gCoreLogLock);
+    return copied;
+}
 
 static void core_krw_log_bridge(const char * _Nullable message) {
-    if (!message) return;
-    NSString *msg = [NSString stringWithUTF8String:message];
+    if (!message || message[0] == '\0') return;
+    NSString *msg = [[NSString alloc] initWithUTF8String:message];
     if (!msg) return;
 
-    CoreLogCallback cb = gActiveKrwLogCallback;
+    CoreLogCallback cb = copy_active_krw_log_callback();
     if (cb) {
+        NSString *safeMsg = [msg copy];
         dispatch_async(dispatch_get_main_queue(), ^{
-            cb(msg);
+            cb(safeMsg);
         });
     }
 }
@@ -63,11 +70,14 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     va_start(args, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
     va_end(args);
+    if (!msg) return;
 
     NSLog(@"[ObserverCore] %@", msg);
     if (cb) {
+        CoreLogCallback copiedCb = [cb copy];
+        NSString *safeMsg = [msg copy];
         dispatch_async(dispatch_get_main_queue(), ^{
-            cb(msg);
+            copiedCb(safeMsg);
         });
     }
 }
@@ -191,7 +201,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     [self emitLog:logCallback format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
 
     gActiveCoreEngine = self;
-    gActiveKrwLogCallback = [logCallback copy];
+    set_active_krw_log_callback(logCallback);
     krw_set_log_callback(core_krw_log_bridge);
 
     int krwRet = krw_init();
@@ -236,9 +246,9 @@ static void core_krw_log_bridge(const char * _Nullable message) {
 }
 
 - (void)shutdownAndCleanup {
-    krw_cleanup();
     krw_set_log_callback(NULL);
-    gActiveKrwLogCallback = nil;
+    set_active_krw_log_callback(nil);
+    krw_cleanup();
     gActiveCoreEngine = nil;
 
     if (self.sandboxHandle >= 0) {
