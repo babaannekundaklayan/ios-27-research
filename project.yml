@@ -19,6 +19,14 @@ targets:
           - UIInterfaceOrientationPortrait
     entitlements:
       path: entitlements.plist
+    dependencies:
+      - framework: IOKit
+      - framework: Metal
+      - framework: IOSurface
+      - framework: UIKit
+      - framework: Foundation
+      - sdk: AppleNeuralEngine.framework
+        optional: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.research.iosinterface
@@ -26,3 +34,14 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         SWIFT_OBJC_BRIDGING_HEADER: Sources/UI/SwiftStore-Bridging-Header.h
         CODE_SIGN_ENTITLEMENTS: entitlements.plist
+        HEADER_SEARCH_PATHS:
+          - $(inherited)
+          - $(PROJECT_DIR)/Sources/Core
+          - $(PROJECT_DIR)/Sources/KernelRW
+          - $(PROJECT_DIR)/Sources/Rootless
+          - $(PROJECT_DIR)/Sources/Sandbox
+          - $(PROJECT_DIR)/Sources/UI
+        OTHER_LDFLAGS:
+          - $(inherited)
+          - -framework
+          - IOKit
