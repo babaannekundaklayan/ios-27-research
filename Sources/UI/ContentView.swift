@@ -123,7 +123,6 @@ struct LogEntry: Identifiable {
 // MARK: - CoreEngine köprüsü (ambiguous shared() çözümleyicisi)
 
 private func safePerformClassSelector(_ cls: AnyClass, selector: Selector) -> AnyObject? {
-    let nsObjectClass: NSObject.Type = NSObject.self
     let respondsIMP = class_getClassMethod(cls, #selector(NSObject.responds(to:)))
     _ = respondsIMP
     guard (cls as AnyObject).responds(to: selector) else {
