@@ -17,18 +17,9 @@ static const int64_t KRWUnloadDelayNS = 1500 * NSEC_PER_MSEC;
 static const NSTimeInterval KRWLoadAdmissionTimeout = 30.0;
 static const NSTimeInterval KRWCloneLoadTimeout = 60.0;
 static BOOL gKRWLoadJournalBuffered = NO;
-// The socket bootstrap keeps load records in order and syncs them after each
-// completed kernel read. Both fields are protected by KRWLoadJournalLock().
 static BOOL gKRWLoadJournalBatched = NO;
 static NSMutableData *gKRWLoadJournalBatch;
-/*
- * This is the tiny compiler-service envelope used by the proven H14 clone
- * transport.  The only architecture-bearing payload is the single "h14g"
- * token; KRWH12CloneMLIR retargets it to "h12g" before giving the package to
- * ANECompilerService.  The compiler output is not used.  Compilation exists
- * only to make the service copy the sibling carrier into aned's trusted clone
- * directory, from which the carrier is loaded without a client sandbox token.
- */
+
 static NSString *const KRWCloneMLIRBase64 =
     @"TUzvUg1NTElSMjIuMC4wZ2l0AAEfBQMHBwMHHQUJAQkLDxMXA7OVEwOVDw8PDwsLCwsLjwuPCw/zCwsPCwsPCw8LCwsLCwsL"
     @"GwsLEwsLCwsLCwsLCwsTCwsLDwsLHwsPCwcTCxsLEzMLMwsLDzMLCwsLFwsDEw8jCw8HEw8PGwLGBREFABEBBR2PkREBAQUN"
@@ -66,6 +57,7 @@ static NSData *KRWH12CloneMLIR(void) {
     dispatch_once(&onceToken, ^{
         NSData *decoded = [[NSData alloc]
             initWithBase64EncodedString:KRWCloneMLIRBase64 options:0];
+        if (!decoded.length) return;
         NSMutableData *retargeted = [decoded mutableCopy];
         NSData *oldArchitecture = [@"h14g"
             dataUsingEncoding:NSASCIIStringEncoding];
@@ -81,8 +73,6 @@ static NSData *KRWH12CloneMLIR(void) {
                 retargeted.length > 0x1b) {
                 uint8_t *bytes = retargeted.mutableBytes;
                 if (bytes[0x1b] == 0x1d) {
-                    // MPS dialect 1.3.14 (patch varint 0x1d) -> 1.3.13
-                    // (0x1b). The 24A446 compiler rejects newer versions.
                     bytes[0x1b] = 0x1b;
                 }
             }
@@ -109,8 +99,6 @@ static NSString *KRWSysctlString(const char *name) {
 static BOOL KRWNeedsH12CloneTransport(void) {
     NSString *machine = KRWSysctlString("hw.machine");
     NSString *build = KRWSysctlString("kern.osversion");
-    // A13 H12 targets need the compiler-clone route: the direct precompiled
-    // loader rejects their carrier at program create.
     return ([machine isEqualToString:@"iPhone12,1"] &&
             [build isEqualToString:@"24B156"]) ||
         ([machine isEqualToString:@"iPhone12,3"] &&
@@ -121,8 +109,6 @@ static BOOL KRWNeedsH12CloneTransport(void) {
 }
 
 static BOOL KRWNeedsLegacyMPSDialectVersion(void) {
-    // 24A446's ANE compiler ships the MPS dialect at 1.3.13; the pinned
-    // envelope was emitted against 1.3.14 and is rejected as too new.
     return [KRWSysctlString("hw.machine") isEqualToString:@"iPhone12,8"] &&
         [KRWSysctlString("kern.osversion") isEqualToString:@"24A446"];
 }
@@ -212,7 +198,6 @@ static void KRWAppendLoadJournal(NSString *line) {
     [lock unlock];
 }
 
-
 @interface KRWModelUnloadTicket : NSObject
 @property(nonatomic, strong) id model;
 @property(nonatomic, strong) NSDictionary *options;
@@ -258,10 +243,6 @@ static BOOL KRWIsTransientResourceError(NSError *error) {
         [seen addObject:[NSValue valueWithNonretainedObject:cursor]];
         if ([cursor.domain isEqualToString:@"com.apple.appleneuralengine"] &&
             (cursor.code == 54 || cursor.code == 6)) {
-            // 54 is the pinned transient resource error. 6 is the
-            // createProgramInstance refusal observed on 24B156 when the
-            // larger H12 read carrier arrives while zero-carrier programs
-            // are still inside their post-load unload window.
             return YES;
         }
         id next = cursor.userInfo[NSUnderlyingErrorKey];
@@ -271,9 +252,6 @@ static BOOL KRWIsTransientResourceError(NSError *error) {
 }
 
 static BOOL KRWIsReadPostStoreReject(NSError *error) {
-    // This exact ANE response follows a completed malformed read store on
-    // 24B156. The caller still checks the copied value and relay change,
-    // then restores the relay before accepting the kernel read.
     return [error.domain isEqualToString:@"com.apple.appleneuralengine"] &&
         error.code == 6 &&
         [error.userInfo[@"_ANEErrorUnderlyingStatus"] isKindOfClass:NSNumber.class] &&
@@ -283,6 +261,7 @@ static BOOL KRWIsReadPostStoreReject(NSError *error) {
 }
 
 static void KRWRemoveHeldObject(NSMutableArray *objects, id object) {
+    if (!object) return;
     NSUInteger index = [objects indexOfObjectIdenticalTo:object];
     if (index != NSNotFound) [objects removeObjectAtIndex:index];
 }
@@ -456,6 +435,16 @@ static BOOL KRWDirectLoadClonedModel(
 
 @implementation KRWTransport
 
++ (instancetype)sharedTransport {
+    static KRWTransport *shared = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        shared = [KRWTransport new];
+        [shared startWithError:nil];
+    });
+    return shared;
+}
+
 - (unsigned int)qos {
     return _qos;
 }
@@ -600,7 +589,7 @@ static BOOL KRWDirectLoadClonedModel(
             return NO;
         }
         _heldObjects = [NSMutableArray array];
-        [_heldObjects addObject:_client];
+        if (_client) [_heldObjects addObject:_client];
         _cleanupQueue = dispatch_queue_create(
             "com.0xjohnny.krw.ane-cleanup", DISPATCH_QUEUE_SERIAL);
         _loadAdmissionLock = [NSLock new];
@@ -635,12 +624,14 @@ static BOOL KRWDirectLoadClonedModel(
         NSString *journalLine = nil;
         @try {
             @synchronized (self) {
-                unloaded = ((BOOL (*)(id, SEL, id, id, unsigned int,
-                                      NSError **))objc_msgSend)(
-                    _client, _unloadSelector, ticket.model, ticket.options,
-                    _qos, &unloadError);
-                handleAfter = ((uint64_t (*)(id, SEL))objc_msgSend)(
-                    ticket.model, _handleSelector);
+                if (_client && ticket.model) {
+                    unloaded = ((BOOL (*)(id, SEL, id, id, unsigned int,
+                                          NSError **))objc_msgSend)(
+                        _client, _unloadSelector, ticket.model, ticket.options,
+                        _qos, &unloadError);
+                    handleAfter = ((uint64_t (*)(id, SEL))objc_msgSend)(
+                        ticket.model, _handleSelector);
+                }
                 journalLine = [NSString stringWithFormat:
                     @"UNLOAD seq=%lu tag=%@ reason=%@ success=%d handle_after=%llu error=%@",
                     (unsigned long)ticket.sequence, ticket.tag, reason,
@@ -650,8 +641,10 @@ static BOOL KRWDirectLoadClonedModel(
                     KRWRemoveHeldObject(_heldObjects, ticket.model);
                     KRWRemoveHeldObject(_heldObjects, ticket.options);
                     KRWRemoveHeldObject(_heldObjects, ticket.data);
-                    [[NSFileManager defaultManager] removeItemAtURL:ticket.url
-                                                              error:nil];
+                    if (ticket.url) {
+                        [[NSFileManager defaultManager] removeItemAtURL:ticket.url
+                                                                  error:nil];
+                    }
                 } else {
                     failure = [NSString stringWithFormat:
                         @"unload seq=%lu tag=%@ left handle %llu (%@)",
@@ -698,9 +691,6 @@ static BOOL KRWDirectLoadClonedModel(
     ++_pendingUnloads;
     [condition unlock];
 
-    // Unobserved callers keep the conservative, device-bounded fallback.
-    // A caller that has synchronously observed its exact mapped store may ask
-    // for immediate teardown through acknowledgeObservedLoadResult:error:.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, KRWUnloadDelayNS),
                    _cleanupQueue, ^{
         [self performUnloadTicket:ticket reason:@"visibility-timeout"];
@@ -1005,10 +995,6 @@ static BOOL KRWDirectLoadClonedModel(
     uint32_t numOutputs = 0;
     uint64_t loadStarted = mach_continuous_time();
     BOOL loaded = NO;
-    // The clone route used to load exactly once. The larger H12 read
-    // carrier can be refused with an ANE createProgramInstance resource
-    // error while zero-carrier programs are still inside their post-load
-    // unload window, so retry the same clone after a short delay.
     for (NSUInteger attempt = 1;
          attempt <= KRWLoadRetryLimit; ++attempt) {
         loadError = nil;
@@ -1083,9 +1069,6 @@ static BOOL KRWDirectLoadClonedModel(
     }
     [admissionLock lock];
     @try {
-        /* During socket setup, the read carrier can exhaust its retries if
-         * earlier setup stores are still unloading. Drain them before this
-         * read. Other profiles keep their original admission policy. */
         if (_stopReadRetriesAfterObservedStore &&
             [tag hasPrefix:@"read-"]) {
             KRWAppendLoadJournal([NSString stringWithFormat:
@@ -1149,10 +1132,6 @@ static BOOL KRWDirectLoadClonedModel(
                 @"kANEFPerformanceStatsMask": @2,
             };
 
-            // Retain every object through the private call and the delayed
-            // unload. A completed malformed model is unloaded only after its
-            // mapped-store visibility window; rejected models are released
-            // immediately below.
             [_heldObjects addObjectsFromArray:@[url, model, options, data]];
 
             NSError *loadError = nil;
@@ -1182,9 +1161,6 @@ static BOOL KRWDirectLoadClonedModel(
                     (unsigned long)_sequence, (unsigned long)attempt, tag,
                     loaded, caught != nil,
                     caught ? caught.description : KRWErrorChain(loadError)]);
-                // Socket setup accepts this failure only after its own
-                // copyout and exact relay-restore checks. A second ANE load
-                // cannot improve a store that already reached the relay.
                 if (_stopReadRetriesAfterObservedStore &&
                     [tag hasPrefix:@"read-"] &&
                     KRWIsReadPostStoreReject(loadError)) {
