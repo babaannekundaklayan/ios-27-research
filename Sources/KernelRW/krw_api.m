@@ -20,8 +20,6 @@ static NSRecursiveLock *GlobalLock(void) {
 }
 
 static BOOL IsCanonicalKernelAddress(uint64_t address) {
-    // Accept real kernel logical addresses carrying an MTE tag in bits 59:56.
-    // The unmodified tagged address is passed to the primitive.
     uint64_t normalized = address | 0x0f00000000000000ULL;
     return (normalized & 0xffff800000000000ULL) ==
         0xffff800000000000ULL;
@@ -72,7 +70,7 @@ static krw_log_block_t CopyLogger(void) {
     return copied;
 }
 
-static KRWContext *CopyContextLocked(void) {
+static KRWContext * _Nullable CopyContextLocked(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
@@ -90,8 +88,11 @@ static int SetError(KRWStatus status, NSString *message) {
     if (ctx) {
         NSString *event = [NSString stringWithFormat:
             @"KRW_API FAIL status=%ld %@", (long)status, safeMsg];
+        __weak KRWContext *weakCtx = ctx;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            [ctx recordAPIEvent:event];
+            KRWContext *strongCtx = weakCtx;
+            if (!strongCtx || !strongCtx.ready) return;
+            [strongCtx recordAPIEvent:event];
         });
     } else {
         krw_log_block_t logger = CopyLogger();
@@ -109,7 +110,7 @@ static int ValidateBuffer(uint64_t address,
                           const void *buffer,
                           size_t size,
                           NSString *operation) {
-    KRWContext *ctx = gContext;
+    KRWContext *ctx = CopyContextLocked();
     if (!ctx || !ctx.ready) {
         return SetError(KRWStatusNotReady, @"KRW is not initialized");
     }
