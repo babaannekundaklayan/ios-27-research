@@ -38,6 +38,7 @@ static void set_krw_error(const char *fmt, ...) {
 
     os_unfair_lock_lock(&g_observer_lock);
     memcpy(g_last_krw_error, buf, sizeof(g_last_krw_error));
+    g_last_krw_error[sizeof(g_last_krw_error) - 1] = '\0';
     krw_log_callback_t cb = g_krw_log_cb;
     os_unfair_lock_unlock(&g_observer_lock);
 
@@ -189,6 +190,7 @@ void krw_observer_cleanup(void) {
     krw_provider_t localProvider = g_active_provider;
     memset(&g_active_provider, 0, sizeof(g_active_provider));
     g_krw_initialized = false;
+    g_krw_log_cb = NULL;
     os_unfair_lock_unlock(&g_observer_lock);
 
     if (localProvider.cleanup) {
