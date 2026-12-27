@@ -13,20 +13,29 @@
 #import "PerformanceOptimization.h"
 
 static __weak CoreEngine *gActiveCoreEngine = nil;
+static dispatch_queue_t gCoreLogQueue = nil;
 static CoreLogCallback _Nullable gActiveKrwLogCallback = nil;
-static os_unfair_lock gCoreLogLock = OS_UNFAIR_LOCK_INIT;
+
+static dispatch_queue_t core_log_queue(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        gCoreLogQueue = dispatch_queue_create("com.research.coreengine.log", DISPATCH_QUEUE_SERIAL);
+    });
+    return gCoreLogQueue;
+}
 
 static void set_active_krw_log_callback(CoreLogCallback _Nullable cb) {
     CoreLogCallback copied = cb ? [cb copy] : nil;
-    os_unfair_lock_lock(&gCoreLogLock);
-    gActiveKrwLogCallback = copied;
-    os_unfair_lock_unlock(&gCoreLogLock);
+    dispatch_sync(core_log_queue(), ^{
+        gActiveKrwLogCallback = copied;
+    });
 }
 
 static CoreLogCallback _Nullable copy_active_krw_log_callback(void) {
-    os_unfair_lock_lock(&gCoreLogLock);
-    CoreLogCallback copied = gActiveKrwLogCallback ? [gActiveKrwLogCallback copy] : nil;
-    os_unfair_lock_unlock(&gCoreLogLock);
+    __block CoreLogCallback copied = nil;
+    dispatch_sync(core_log_queue(), ^{
+        copied = gActiveKrwLogCallback ? [gActiveKrwLogCallback copy] : nil;
+    });
     return copied;
 }
 
@@ -36,12 +45,12 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     if (!msg) return;
 
     CoreLogCallback cb = copy_active_krw_log_callback();
-    if (cb) {
-        NSString *safeMsg = [msg copy];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            cb(safeMsg);
-        });
-    }
+    if (!cb) return;
+
+    NSString *safeMsg = [msg copy];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        cb(safeMsg);
+    });
 }
 
 @interface CoreEngine ()
@@ -73,13 +82,13 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     if (!msg) return;
 
     NSLog(@"[ObserverCore] %@", msg);
-    if (cb) {
-        CoreLogCallback copiedCb = [cb copy];
-        NSString *safeMsg = [msg copy];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            copiedCb(safeMsg);
-        });
-    }
+    if (!cb) return;
+
+    CoreLogCallback copiedCb = [cb copy];
+    NSString *safeMsg = [msg copy];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        copiedCb(safeMsg);
+    });
 }
 
 - (NSString *)readSysctlString:(const char *)name {
