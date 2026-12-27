@@ -1,0 +1,40 @@
+workflows:
+  build-ios-research-ipa:
+    name: Build iOS Research Interface IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+      - name: Generate Xcode Project
+        script: xcodegen generate --quiet
+      - name: Build iOS Archive (Unsigned)
+        script: |
+          xcodebuild archive \
+            -project iOSResearchInterface.xcodeproj \
+            -scheme iOSResearchInterface \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath build/iOSResearchInterface.xcarchive \
+            -derivedDataPath build/DerivedData \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            OTHER_LDFLAGS="-framework IOKit"
+      - name: Package IPA
+        script: |
+          mkdir -p build/Payload build/ipa_out
+          cp -R build/iOSResearchInterface.xcarchive/Products/Applications/*.app build/Payload/
+          (cd build && zip -qry ipa_out/iOSResearchInterface.ipa Payload)
+    artifacts:
+      - build/ipa_out/iOSResearchInterface.ipa
