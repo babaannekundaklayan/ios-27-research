@@ -9,11 +9,10 @@
 #import "sandbox_escape.h"
 #import "RootCheck.h"
 #import "EntitlementManager.h"
-// Henüz eklenmemiş başlıklar (dosyaları geldiğinde aç):
-// #import "RootfsManager.h"
-// #import "BootstrapInjector.h"
-// #import "FileSystemIntegration.h"
-// #import "TweakInjector.h"
+#import "RootfsManager.h"
+#import "BootstrapInjector.h"
+#import "FileSystemIntegration.h"
+#import "TweakInjector.h"
 
 #ifdef __cplusplus
 extern "C" {
