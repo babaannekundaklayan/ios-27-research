@@ -3,6 +3,7 @@
 #import <mach-o/loader.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <os/lock.h>
 #import <stdarg.h>
 #import <stdbool.h>
 #import <stdint.h>
@@ -26,14 +27,22 @@ static bool g_krw_initialized = false;
 static char g_last_krw_error[512] = {0};
 static krw_log_callback_t g_krw_log_cb = NULL;
 static bool g_krw_mock_provider_enabled = false;
+static os_unfair_lock g_observer_lock = OS_UNFAIR_LOCK_INIT;
 
 static void set_krw_error(const char *fmt, ...) {
+    char buf[512] = {0};
     va_list args;
     va_start(args, fmt);
-    vsnprintf(g_last_krw_error, sizeof(g_last_krw_error), fmt, args);
+    vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
-    if (g_krw_log_cb) {
-        g_krw_log_cb(g_last_krw_error);
+
+    os_unfair_lock_lock(&g_observer_lock);
+    memcpy(g_last_krw_error, buf, sizeof(g_last_krw_error));
+    krw_log_callback_t cb = g_krw_log_cb;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (cb) {
+        cb(buf);
     }
 }
 
@@ -49,43 +58,69 @@ static void observer_log(NSMutableArray<NSString *> *logs, NSString *fmt, ...) {
 }
 
 const char *krw_observer_last_error(void) {
-    return g_last_krw_error[0] ? g_last_krw_error : "No error recorded";
+    os_unfair_lock_lock(&g_observer_lock);
+    const char *res = g_last_krw_error[0] ? g_last_krw_error : "No error recorded";
+    os_unfair_lock_unlock(&g_observer_lock);
+    return res;
 }
 
 void krw_observer_register_provider(const krw_provider_t *provider) {
     if (!provider) {
+        os_unfair_lock_lock(&g_observer_lock);
         memset(&g_active_provider, 0, sizeof(g_active_provider));
         g_krw_initialized = false;
+        os_unfair_lock_unlock(&g_observer_lock);
         set_krw_error("Null provider passed to krw_observer_register_provider");
         return;
     }
 
-    g_active_provider = *provider;
-    if (g_active_provider.init) {
-        int rc = g_active_provider.init(g_active_provider.ctx);
-        g_krw_initialized = (rc == 0);
-        if (!g_krw_initialized) {
-            set_krw_error("Provider '%s' init failed with code %d",
-                          g_active_provider.name ? g_active_provider.name : "unnamed", rc);
-            return;
-        }
+    krw_provider_t localProvider = *provider;
+    int rc = 0;
+    bool initialized = false;
+    if (localProvider.init) {
+        rc = localProvider.init(localProvider.ctx);
+        initialized = (rc == 0);
     } else {
-        g_krw_initialized = (g_active_provider.kread != NULL && g_active_provider.kwrite != NULL);
+        initialized = (localProvider.kread != NULL && localProvider.kwrite != NULL);
     }
 
-    g_last_krw_error[0] = '\0';
+    os_unfair_lock_lock(&g_observer_lock);
+    g_active_provider = localProvider;
+    g_krw_initialized = initialized;
+    if (initialized) {
+        g_last_krw_error[0] = '\0';
+    }
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (!initialized) {
+        if (localProvider.init) {
+            set_krw_error("Provider '%s' init failed with code %d",
+                          localProvider.name ? localProvider.name : "unnamed", rc);
+        } else {
+            set_krw_error("Provider '%s' missing kread/kwrite callbacks",
+                          localProvider.name ? localProvider.name : "unnamed");
+        }
+    }
 }
 
 int krw_observer_init(void) {
-    if (g_krw_initialized && g_active_provider.kread && g_active_provider.kwrite) {
+    os_unfair_lock_lock(&g_observer_lock);
+    bool alreadyReady = g_krw_initialized && g_active_provider.kread && g_active_provider.kwrite;
+    krw_provider_t localProvider = g_active_provider;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (alreadyReady) {
         return 0;
     }
 
-    if (g_active_provider.init) {
-        int rc = g_active_provider.init(g_active_provider.ctx);
-        if (rc == 0 && g_active_provider.kread && g_active_provider.kwrite) {
+    if (localProvider.init) {
+        int rc = localProvider.init(localProvider.ctx);
+        if (rc == 0 && localProvider.kread && localProvider.kwrite) {
+            os_unfair_lock_lock(&g_observer_lock);
+            g_active_provider = localProvider;
             g_krw_initialized = true;
             g_last_krw_error[0] = '\0';
+            os_unfair_lock_unlock(&g_observer_lock);
             return 0;
         }
         set_krw_error("Registered provider init failed (rc=%d)", rc);
@@ -97,14 +132,18 @@ int krw_observer_init(void) {
 }
 
 bool krw_observer_is_ready(void) {
-    return g_krw_initialized && (g_active_provider.kread != NULL) && (g_active_provider.kwrite != NULL);
+    os_unfair_lock_lock(&g_observer_lock);
+    bool ready = g_krw_initialized && (g_active_provider.kread != NULL) && (g_active_provider.kwrite != NULL);
+    os_unfair_lock_unlock(&g_observer_lock);
+    return ready;
 }
 
 const char *krw_observer_active_backend_name(void) {
-    if (!krw_observer_is_ready()) {
-        return "uninitialized";
-    }
-    return g_active_provider.name ? g_active_provider.name : "custom_provider";
+    os_unfair_lock_lock(&g_observer_lock);
+    bool ready = g_krw_initialized && (g_active_provider.kread != NULL) && (g_active_provider.kwrite != NULL);
+    const char *name = ready ? (g_active_provider.name ? g_active_provider.name : "custom_provider") : "uninitialized";
+    os_unfair_lock_unlock(&g_observer_lock);
+    return name;
 }
 
 bool krw_observer_probe_transport_status(char *status_buf, size_t status_buf_len) {
@@ -146,11 +185,15 @@ bool krw_observer_probe_transport_status(char *status_buf, size_t status_buf_len
 }
 
 void krw_observer_cleanup(void) {
-    if (g_active_provider.cleanup) {
-        g_active_provider.cleanup(g_active_provider.ctx);
-    }
+    os_unfair_lock_lock(&g_observer_lock);
+    krw_provider_t localProvider = g_active_provider;
     memset(&g_active_provider, 0, sizeof(g_active_provider));
     g_krw_initialized = false;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (localProvider.cleanup) {
+        localProvider.cleanup(localProvider.ctx);
+    }
 }
 
 static bool verify_kernel_va_range(uint64_t kaddr, size_t size) {
@@ -162,7 +205,12 @@ static bool verify_kernel_va_range(uint64_t kaddr, size_t size) {
 }
 
 int krw_observer_read(uint64_t kaddr, void *uaddr, size_t size) {
-    if (!krw_observer_is_ready()) {
+    os_unfair_lock_lock(&g_observer_lock);
+    bool ready = g_krw_initialized && g_active_provider.kread && g_active_provider.kwrite;
+    krw_provider_t localProvider = g_active_provider;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (!ready) {
         set_krw_error("krw_observer_read called before provider initialization");
         return -1;
     }
@@ -170,7 +218,7 @@ int krw_observer_read(uint64_t kaddr, void *uaddr, size_t size) {
         set_krw_error("Invalid arguments to krw_observer_read (kaddr=0x%llx, size=%zu)", kaddr, size);
         return -2;
     }
-    int rc = g_active_provider.kread(g_active_provider.ctx, kaddr, uaddr, size);
+    int rc = localProvider.kread(localProvider.ctx, kaddr, uaddr, size);
     if (rc != 0) {
         set_krw_error("kread failed at 0x%llx (size=%zu, rc=%d)", kaddr, size, rc);
     }
@@ -178,7 +226,12 @@ int krw_observer_read(uint64_t kaddr, void *uaddr, size_t size) {
 }
 
 int krw_observer_write(uint64_t kaddr, const void *uaddr, size_t size) {
-    if (!krw_observer_is_ready()) {
+    os_unfair_lock_lock(&g_observer_lock);
+    bool ready = g_krw_initialized && g_active_provider.kread && g_active_provider.kwrite;
+    krw_provider_t localProvider = g_active_provider;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (!ready) {
         set_krw_error("krw_observer_write called before provider initialization");
         return -1;
     }
@@ -186,7 +239,7 @@ int krw_observer_write(uint64_t kaddr, const void *uaddr, size_t size) {
         set_krw_error("Invalid arguments to krw_observer_write (kaddr=0x%llx, size=%zu)", kaddr, size);
         return -2;
     }
-    int rc = g_active_provider.kwrite(g_active_provider.ctx, kaddr, uaddr, size);
+    int rc = localProvider.kwrite(localProvider.ctx, kaddr, uaddr, size);
     if (rc != 0) {
         set_krw_error("kwrite failed at 0x%llx (size=%zu, rc=%d)", kaddr, size, rc);
     }
@@ -194,7 +247,12 @@ int krw_observer_write(uint64_t kaddr, const void *uaddr, size_t size) {
 }
 
 int krw_observer_read_phys(uint64_t paddr, void *uaddr, size_t size) {
-    if (!krw_observer_is_ready() || !g_active_provider.physread) {
+    os_unfair_lock_lock(&g_observer_lock);
+    bool ready = g_krw_initialized && g_active_provider.kread && g_active_provider.kwrite;
+    krw_provider_t localProvider = g_active_provider;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (!ready || !localProvider.physread) {
         set_krw_error("Physical read not supported by active provider");
         return -1;
     }
@@ -202,11 +260,16 @@ int krw_observer_read_phys(uint64_t paddr, void *uaddr, size_t size) {
         set_krw_error("Invalid arguments to krw_observer_read_phys");
         return -2;
     }
-    return g_active_provider.physread(g_active_provider.ctx, paddr, uaddr, size);
+    return localProvider.physread(localProvider.ctx, paddr, uaddr, size);
 }
 
 int krw_observer_write_phys(uint64_t paddr, const void *uaddr, size_t size) {
-    if (!krw_observer_is_ready() || !g_active_provider.physwrite) {
+    os_unfair_lock_lock(&g_observer_lock);
+    bool ready = g_krw_initialized && g_active_provider.kread && g_active_provider.kwrite;
+    krw_provider_t localProvider = g_active_provider;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (!ready || !localProvider.physwrite) {
         set_krw_error("Physical write not supported by active provider");
         return -1;
     }
@@ -214,19 +277,27 @@ int krw_observer_write_phys(uint64_t paddr, const void *uaddr, size_t size) {
         set_krw_error("Invalid arguments to krw_observer_write_phys");
         return -2;
     }
-    return g_active_provider.physwrite(g_active_provider.ctx, paddr, uaddr, size);
+    return localProvider.physwrite(localProvider.ctx, paddr, uaddr, size);
 }
 
 uint64_t krw_observer_get_kernel_base(void) {
-    if (g_active_provider.get_kbase) {
-        return g_active_provider.get_kbase(g_active_provider.ctx);
+    os_unfair_lock_lock(&g_observer_lock);
+    krw_provider_t localProvider = g_active_provider;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (localProvider.get_kbase) {
+        return localProvider.get_kbase(localProvider.ctx);
     }
     return 0;
 }
 
 uint64_t krw_observer_get_kernel_slide(void) {
-    if (g_active_provider.get_kslide) {
-        return g_active_provider.get_kslide(g_active_provider.ctx);
+    os_unfair_lock_lock(&g_observer_lock);
+    krw_provider_t localProvider = g_active_provider;
+    os_unfair_lock_unlock(&g_observer_lock);
+
+    if (localProvider.get_kslide) {
+        return localProvider.get_kslide(localProvider.ctx);
     }
     uint64_t kbase = krw_observer_get_kernel_base();
     const uint64_t unslid_kc_base = 0xFFFFFFF007004000ULL;
@@ -257,7 +328,9 @@ bool krw_observer_write32(uint64_t kaddr, uint32_t value) {
 }
 
 KRW_WEAK void krw_set_log_callback(krw_log_callback_t cb) {
+    os_unfair_lock_lock(&g_observer_lock);
     g_krw_log_cb = cb;
+    os_unfair_lock_unlock(&g_observer_lock);
 }
 
 KRW_WEAK int krw_init(void) {
@@ -293,11 +366,16 @@ KRW_WEAK void krw_cleanup(void) {
 }
 
 KRW_WEAK void krw_set_mock_provider_enabled(bool enabled) {
+    os_unfair_lock_lock(&g_observer_lock);
     g_krw_mock_provider_enabled = enabled;
+    os_unfair_lock_unlock(&g_observer_lock);
 }
 
 KRW_WEAK bool krw_is_mock_provider_enabled(void) {
-    return g_krw_mock_provider_enabled;
+    os_unfair_lock_lock(&g_observer_lock);
+    bool enabled = g_krw_mock_provider_enabled;
+    os_unfair_lock_unlock(&g_observer_lock);
+    return enabled;
 }
 
 KRW_WEAK
