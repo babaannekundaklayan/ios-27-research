@@ -13,14 +13,38 @@
 #include <stdlib.h>
 #include <string.h>
 #if defined(__has_include)
-#  if __has_include(<sys/proc_info.h>)
-#    include <sys/proc_info.h>
-#  elif __has_include(<libproc.h>)
+#  if __has_include(<libproc.h>)
 #    include <libproc.h>
 #  endif
+#  if __has_include(<sys/proc_info.h>)
+#    include <sys/proc_info.h>
+#  endif
 #else
+#  include <libproc.h>
 #  include <sys/proc_info.h>
 #endif
+
+#ifndef PROC_PIDTASKALLINFO
+#define PROC_PIDTASKALLINFO 2
+#endif
+#ifndef PROC_PIDTBSDINFO
+#define PROC_PIDTBSDINFO 3
+#endif
+#ifndef PROC_PIDTASKINFO
+#define PROC_PIDTASKINFO 4
+#endif
+#ifndef PROC_PIDVNODEPATHINFO
+#define PROC_PIDVNODEPATHINFO 9
+#endif
+#ifndef PROC_PIDTHREADPATHINFO
+#define PROC_PIDTHREADPATHINFO 10
+#endif
+
+#if !defined(__has_include) || (!__has_include(<libproc.h>) && !__has_include(<sys/proc_info.h>))
+__attribute__((weak_import))
+extern int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int buffersize);
+#endif
+
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
@@ -730,11 +754,12 @@ static NSArray<NSDictionary *> *scan_mach_and_proc_info_queries(void) {
         }];
     }
 
-    int procFlavors[] = {
+    const int procFlavors[] = {
         PROC_PIDTASKALLINFO, PROC_PIDTBSDINFO, PROC_PIDTASKINFO,
         PROC_PIDVNODEPATHINFO, PROC_PIDTHREADPATHINFO
     };
-    for (size_t i = 0; i < sizeof(procFlavors) / sizeof(procFlavors[0]); i++) {
+    const size_t procFlavorCount = sizeof(procFlavors) / sizeof(procFlavors[0]);
+    for (size_t i = 0; i < procFlavorCount; i++) {
         int fl = procFlavors[i];
         uint8_t rawBuf[1024];
         memset(rawBuf, kCanaryByte, sizeof(rawBuf));
