@@ -28,4 +28,15 @@
 #import "FileSystemIntegration.h"
 #import "TweakInjector.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+extern void krw_set_mock_provider_enabled(bool enabled);
+extern bool krw_is_mock_provider_enabled(void);
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif /* SwiftStore_Bridging_Header_h */
