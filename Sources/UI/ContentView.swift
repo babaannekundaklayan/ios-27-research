@@ -123,22 +123,27 @@ struct LogEntry: Identifiable {
 // MARK: - CoreEngine köprüsü (ambiguous shared() çözümleyicisi)
 
 private func safePerformClassSelector(_ cls: AnyClass, selector: Selector) -> AnyObject? {
-    guard (cls as AnyObject).responds(to: selector) else {
-        return nil
-    }
-    typealias FactoryIMP = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
-    guard let method = class_getClassMethod(cls, selector) else {
-        return nil
-    }
+    guard selector != sel_registerName("") else { return nil }
+    guard (cls as AnyObject).responds(to: selector) else { return nil }
+    guard let method = class_getClassMethod(cls, selector) else { return nil }
+
     let imp = method_getImplementation(method)
+    typealias FactoryIMP = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
     let fn = unsafeBitCast(imp, to: FactoryIMP.self)
-    return fn(cls, selector)?.takeUnretainedValue()
+
+    return autoreleasepool {
+        guard let unmanaged = fn(cls, selector) else { return nil }
+        return unmanaged.takeUnretainedValue()
+    }
 }
 
 @MainActor
 private func engineInstance() -> CoreEngine? {
     let sel = NSSelectorFromString("shared")
-    return safePerformClassSelector(CoreEngine.self, selector: sel) as? CoreEngine
+    guard let obj = safePerformClassSelector(CoreEngine.self, selector: sel) else {
+        return nil
+    }
+    return obj as? CoreEngine
 }
 
 // MARK: - Arka plan zincir yürütücüsü
@@ -178,6 +183,16 @@ private func executeChainWorker(
 @MainActor
 private final class ChainRunner: ObservableObject {
     @Published var isRunning = false
+    private var activeRunID: UUID?
+
+    func isCurrentRun(_ runID: UUID) -> Bool {
+        activeRunID == runID
+    }
+
+    func invalidateCurrentRun() {
+        activeRunID = nil
+        isRunning = false
+    }
 
     func start(
         bootstrapPath: String?,
@@ -185,14 +200,23 @@ private final class ChainRunner: ObservableObject {
         onComplete: @escaping @Sendable (Bool) -> Void
     ) {
         guard !isRunning else { return }
+        let runID = UUID()
+        activeRunID = runID
         isRunning = true
 
         executeChainWorker(
             bootstrapPath: bootstrapPath,
-            onLog: onLog,
+            onLog: { [weak self] msg in
+                Task { @MainActor in
+                    guard let self, self.isCurrentRun(runID) else { return }
+                    onLog(msg)
+                }
+            },
             onComplete: { [weak self] succeeded in
                 Task { @MainActor in
-                    self?.isRunning = false
+                    guard let self, self.isCurrentRun(runID) else { return }
+                    self.activeRunID = nil
+                    self.isRunning = false
                     onComplete(succeeded)
                 }
             }
@@ -645,22 +669,38 @@ struct ContentView: View {
     // MARK: Engine ve Transport işlemleri
 
     private func runTransportProbe() {
-        guard let cls = NSClassFromString("KRWTransport") else {
+        let clsName = "KRWTransport"
+        guard let rawCls = NSClassFromString(clsName) else {
             appendLog("KRWTransport sınıfı bulunamadı (transport.m target'ta değil).")
             return
         }
+        let cls: AnyClass = rawCls
         let sharedSel = NSSelectorFromString("sharedTransport")
-        guard let transport = safePerformClassSelector(cls, selector: sharedSel) else {
-            appendLog("KRWTransport.sharedTransport() çağrılamadı.")
+        guard (cls as AnyObject).responds(to: sharedSel),
+              let method = class_getClassMethod(cls, sharedSel) else {
+            appendLog("KRWTransport.sharedTransport() seçicisi doğrulanamadı.")
             return
         }
+
+        typealias SharedTransportIMP = @convention(c) (AnyClass, Selector) -> AnyObject?
+        let imp = method_getImplementation(method)
+        let fn = unsafeBitCast(imp, to: SharedTransportIMP.self)
+
+        let transport: AnyObject? = autoreleasepool {
+            fn(cls, sharedSel)
+        }
+
+        guard let transport else {
+            appendLog("KRWTransport.sharedTransport() nil döndürdü.")
+            return
+        }
+
         let path = transportModelPath.trimmed
         if path.isEmpty || !FileManager.default.fileExists(atPath: path) {
-            appendLog("KRWTransport hazır; model dosyası bulunamadı (\(path.isEmpty ? "boş" : path)).")
+            appendLog("KRWTransport hazır (\(type(of: transport))); model dosyası bulunamadı (\(path.isEmpty ? "boş" : path)).")
             return
         }
-        appendLog("KRWTransport bulundu; model kontrolü için \(path) doğrulandı.")
-        _ = transport
+        appendLog("KRWTransport doğrulandı (\(type(of: transport))); model yolu: \(path)")
     }
 
     private func appendLog(_ message: String) {
@@ -695,17 +735,13 @@ struct ContentView: View {
         runner.start(
             bootstrapPath: bootstrapArg,
             onLog: { message in
-                Task { @MainActor in
-                    appendLog(message)
-                }
+                appendLog(message)
             },
             onComplete: { succeeded in
-                Task { @MainActor in
-                    appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
-                    phase = succeeded ? .success : .failure
-                    let generator = UINotificationFeedbackGenerator()
-                    generator.notificationOccurred(succeeded ? .success : .error)
-                }
+                appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
+                phase = succeeded ? .success : .failure
+                let generator = UINotificationFeedbackGenerator()
+                generator.notificationOccurred(succeeded ? .success : .error)
             }
         )
     }
@@ -751,6 +787,7 @@ struct ContentView: View {
     }
 
     private func cleanupState() {
+        runner.invalidateCurrentRun()
         engineInstance()?.shutdownAndCleanup()
         logs.removeAll()
         seenCount = 0
