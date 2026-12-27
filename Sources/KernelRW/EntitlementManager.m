@@ -2,9 +2,19 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include "kernel_rw.h"
 #include "RootCheck.h"
 #include "EntitlementManager.h"
+
+static inline uint64_t kread64(uint64_t kaddr) {
+    return krw_observer_read64(kaddr);
+}
+
+static inline bool kwrite64(uint64_t kaddr, uint64_t value) {
+    return krw_observer_write64(kaddr, value);
+}
 
 #define PROC_UCRED_OFFSET    0x1A8ULL
 #define UCRED_CR_LABEL_OFF   0x78ULL
