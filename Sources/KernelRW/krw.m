@@ -1,7 +1,11 @@
 #import "krw_internal.h"
 
 #import "kaslr_slide.h"
+#if __has_include("grabkernel.h")
 #import "grabkernel.h"
+#elif __has_include("Sources/KernelRW/grabkernel.h")
+#import "Sources/KernelRW/grabkernel.h"
+#endif
 #import "hwx_layout.h"
 #import "libkrw_conformance.h"
 #import "transport.h"
@@ -14,7 +18,7 @@
 #import <mach/mach.h>
 #import <mach/mach_host.h>
 #import <mach/mach_time.h>
-#import <sys/socket.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <sys/mman.h>
 #import <sys/sysctl.h>
 #import <sys/time.h>
