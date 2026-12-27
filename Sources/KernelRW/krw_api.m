@@ -72,18 +72,34 @@ static krw_log_block_t CopyLogger(void) {
     return copied;
 }
 
+static KRWContext *CopyContextLocked(void) {
+    NSRecursiveLock *lock = GlobalLock();
+    [lock lock];
+    @try {
+        return gContext;
+    } @finally {
+        [lock unlock];
+    }
+}
+
 static int SetError(KRWStatus status, NSString *message) {
     NSString *safeMsg = [message copy] ?: @"unknown KRW error";
     StoreLastError(safeMsg);
 
-    KRWContext *ctx = gContext;
+    KRWContext *ctx = CopyContextLocked();
     if (ctx) {
-        [ctx recordAPIEvent:[NSString stringWithFormat:
-            @"KRW_API FAIL status=%ld %@", (long)status, safeMsg]];
+        NSString *event = [NSString stringWithFormat:
+            @"KRW_API FAIL status=%ld %@", (long)status, safeMsg];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            [ctx recordAPIEvent:event];
+        });
     } else {
         krw_log_block_t logger = CopyLogger();
         if (logger) {
-            logger(safeMsg);
+            NSString *logCopy = [safeMsg copy];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                logger(logCopy);
+            });
         }
     }
     return (int)status;
@@ -93,7 +109,8 @@ static int ValidateBuffer(uint64_t address,
                           const void *buffer,
                           size_t size,
                           NSString *operation) {
-    if (!gContext.ready) {
+    KRWContext *ctx = gContext;
+    if (!ctx || !ctx.ready) {
         return SetError(KRWStatusNotReady, @"KRW is not initialized");
     }
     if (size == 0) return KRWStatusOK;
@@ -115,31 +132,32 @@ static int ValidateBuffer(uint64_t address,
 }
 
 static int RunProofLocked(void) {
-    if (!gContext.ready) {
+    KRWContext *ctx = gContext;
+    if (!ctx || !ctx.ready) {
         return SetError(KRWStatusNotReady, @"probe requested before init");
     }
 
     NSError *proofError = nil;
-    BOOL bulkProof = gContext.prefersBulkProof;
+    BOOL bulkProof = ctx.prefersBulkProof;
     if (bulkProof) {
-        [gContext recordAPIEvent:@"KRW_API PROOF_BULK BEGIN"];
+        [ctx recordAPIEvent:@"KRW_API PROOF_BULK BEGIN"];
     }
 
     BOOL proofPassed = bulkProof ?
-            [gContext runBulkProbeWithError:&proofError] :
-            [gContext runProofWithError:&proofError];
+            [ctx runBulkProbeWithError:&proofError] :
+            [ctx runProofWithError:&proofError];
     if (bulkProof && proofPassed) {
-        [gContext recordAPIEvent:@"KRW_API PROOF_BULK END"];
+        [ctx recordAPIEvent:@"KRW_API PROOF_BULK END"];
     }
     if (!proofPassed) {
         NSString *message = proofError.localizedDescription ?:
             @"KRW proof failed";
         return SetError(KRWStatusVerificationFailed,
-            message.length ? message : (gContext.lastError ?: @"KRW proof failed"));
+            message.length ? message : (ctx.lastError ?: @"KRW proof failed"));
     }
 
     StoreLastError(@"");
-    [gContext recordAPIEvent:@"KRW_API PROBE PASS"];
+    [ctx recordAPIEvent:@"KRW_API PROBE PASS"];
     return KRWStatusOK;
 }
 
@@ -149,7 +167,8 @@ static int RunStableAPIRegressionLocked(void) {
         KRWCapabilityArbitraryMappedRead |
         KRWCapabilityArbitraryMappedWrite |
         KRWCapabilityPersistentLifecycle;
-    if (![gContext isStableSocketCarrierActive] ||
+    KRWContext *ctx = gContext;
+    if (!ctx || ![ctx isStableSocketCarrierActive] ||
         (info.capabilities & requiredCapabilities) != requiredCapabilities ||
         info.sourceGuardSize != 0 ||
         !info.reversibleScratchBase ||
@@ -208,7 +227,7 @@ static int RunStableAPIRegressionLocked(void) {
         BOOL clean = restoreStatus == KRWStatusOK &&
             krw_kreadbuf(address, &restored, sizeof(restored)) ==
                 KRWStatusOK && restored == baseline;
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API SOCKET_REGRESSION recovery_restored=%d", clean]];
         if (!clean) {
             return SetError(KRWStatusVerificationFailed,
@@ -216,9 +235,9 @@ static int RunStableAPIRegressionLocked(void) {
         }
     }
     if (failure) return SetError(KRWStatusVerificationFailed, failure);
-    [gContext recordAPIEvent:[NSString stringWithFormat:
+    [ctx recordAPIEvent:[NSString stringWithFormat:
         @"KRW_API SOCKET_REGRESSION PASS profile=%@ scratch=%@ read=1 write_restore=1 repeated_reads=128 ane_per_operation=0 mutex_poisoned=0",
-        gContext.profileIdentifier, Hex64(address)]];
+        ctx.profileIdentifier, Hex64(address)]];
     return KRWStatusOK;
 }
 
@@ -346,44 +365,45 @@ int krw_kreadbuf(uint64_t address, void *output, size_t size) {
     @try {
         int status = ValidateBuffer(address, output, size, @"kreadbuf");
         if (status != KRWStatusOK || size == 0) return status;
-        if ([gContext supportsStableSocketCarrier]) {
-            if (![gContext isStableSocketCarrierActive]) {
+        KRWContext *ctx = gContext;
+        if ([ctx supportsStableSocketCarrier]) {
+            if (![ctx isStableSocketCarrierActive]) {
                 return SetError(KRWStatusNotReady,
                     @"stable socket carrier is not ready for kreadbuf");
             }
             NSError *socketError = nil;
-            if (![gContext socketCarrierReadAtAddress:address output:output
-                                                 size:size error:&socketError]) {
+            if (![ctx socketCarrierReadAtAddress:address output:output
+                                              size:size error:&socketError]) {
                 return SetError(KRWStatusPrimitiveFailed,
                     socketError.localizedDescription ?: @"socket read failed");
             }
             StoreLastError(@"");
-            [gContext recordAPIEvent:[NSString stringWithFormat:
+            [ctx recordAPIEvent:[NSString stringWithFormat:
                 @"KRW_API kreadbuf PASS address=%@ size=0x%zx route=socket ane_per_operation=0 elapsed_ms=%llu",
                 Hex64(address), size, ElapsedMilliseconds(start)]];
             return KRWStatusOK;
         }
-        if (!(gContext.capabilities & KRWCapabilityArbitraryMappedRead)) {
+        if (!(ctx.capabilities & KRWCapabilityArbitraryMappedRead)) {
             return SetError(KRWStatusNotReady,
                 @"kreadbuf is unavailable: this profile has no sealed "
                 @"arbitrary-read carrier");
         }
 
         NSError *error = nil;
-        BOOL bulkRoute = gContext.isBulkReadSessionActive;
+        BOOL bulkRoute = ctx.isBulkReadSessionActive;
         BOOL readOK = bulkRoute ?
-            [gContext bulkReadAtAddress:address output:output
-                                   size:size error:&error] :
-            [gContext cleanReadAtAddress:address output:output
-                                    size:size error:&error];
+            [ctx bulkReadAtAddress:address output:output
+                                size:size error:&error] :
+            [ctx cleanReadAtAddress:address output:output
+                                 size:size error:&error];
         if (!readOK) {
             return SetError(KRWStatusPrimitiveFailed,
                 [NSString stringWithFormat:@"kreadbuf %@ failed: %@",
                     Hex64(address),
-                    error.localizedDescription ?: (gContext.lastError ?: @"read failed")]);
+                    error.localizedDescription ?: (ctx.lastError ?: @"read failed")]);
         }
         StoreLastError(@"");
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API kreadbuf PASS address=%@ size=0x%zx route=%@ elapsed_ms=%llu",
             Hex64(address), size, bulkRoute ? @"ack-cache" : @"sealed-read",
             ElapsedMilliseconds(start)]];
@@ -398,24 +418,25 @@ int krw_kread_bulk_session_begin(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
-        if (!gContext.ready) {
+        KRWContext *ctx = gContext;
+        if (!ctx || !ctx.ready) {
             return SetError(KRWStatusNotReady,
                 @"bulk session requested before KRW initialization");
         }
-        if ([gContext supportsStableSocketCarrier]) {
+        if ([ctx supportsStableSocketCarrier]) {
             return SetError(KRWStatusInvalidArgument,
                 @"bulk ANE session is unavailable after socket carrier setup");
         }
         NSError *error = nil;
-        if (![gContext beginBulkReadSessionWithError:&error]) {
+        if (![ctx beginBulkReadSessionWithError:&error]) {
             return SetError(KRWStatusPrimitiveFailed,
                 error.localizedDescription ?: @"bulk session begin failed");
         }
         StoreLastError(@"");
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API bulk_session_begin PASS elapsed_ms=%llu",
             ElapsedMilliseconds(start)]];
-        [gContext setSuppressLogging:YES];
+        [ctx setSuppressLogging:YES];
         return KRWStatusOK;
     } @finally {
         [lock unlock];
@@ -427,17 +448,18 @@ int krw_kread_bulk_session_end(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
-        if (!gContext) {
+        KRWContext *ctx = gContext;
+        if (!ctx) {
             return SetError(KRWStatusNotReady,
                 @"bulk cleanup requested without a context");
         }
         NSError *error = nil;
-        if (![gContext endBulkReadSessionWithError:&error]) {
+        if (![ctx endBulkReadSessionWithError:&error]) {
             return SetError(KRWStatusPrimitiveFailed,
                 error.localizedDescription ?: @"bulk session cleanup failed");
         }
         StoreLastError(@"");
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API bulk_session_end PASS elapsed_ms=%llu",
             ElapsedMilliseconds(start)]];
         return KRWStatusOK;
@@ -451,23 +473,24 @@ int krw_kmax64(uint64_t address, uint64_t value) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
-        if (!gContext.ready) {
+        KRWContext *ctx = gContext;
+        if (!ctx || !ctx.ready) {
             return SetError(KRWStatusNotReady, @"kmax64 before krw_init");
         }
-        if ([gContext supportsStableSocketCarrier]) {
+        if ([ctx supportsStableSocketCarrier]) {
             return SetError(KRWStatusInvalidArgument,
                 @"atomic kmax64 is unavailable after ANE stops");
         }
         NSError *error = nil;
-        if (![gContext write64MaxAtAddress:address value:value
-                                loadResult:NULL error:&error]) {
+        if (![ctx write64MaxAtAddress:address value:value
+                             loadResult:NULL error:&error]) {
             return SetError(KRWStatusPrimitiveFailed,
                 [NSString stringWithFormat:@"kmax64 %@ failed: %@",
                     Hex64(address),
-                    error.localizedDescription ?: (gContext.lastError ?: @"kmax64 failed")]);
+                    error.localizedDescription ?: (ctx.lastError ?: @"kmax64 failed")]);
         }
         StoreLastError(@"");
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API kmax64 PASS address=%@ value=%@ elapsed_ms=%llu",
             Hex64(address), Hex64(value), ElapsedMilliseconds(start)]];
         return KRWStatusOK;
@@ -481,22 +504,23 @@ int krw_kzero64(uint64_t address) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
-        if (!gContext.ready) {
+        KRWContext *ctx = gContext;
+        if (!ctx || !ctx.ready) {
             return SetError(KRWStatusNotReady, @"kzero64 before krw_init");
         }
-        if ([gContext supportsStableSocketCarrier]) {
+        if ([ctx supportsStableSocketCarrier]) {
             uint64_t zero = 0;
             return krw_kwritebuf(address, &zero, sizeof(zero));
         }
         NSError *error = nil;
-        if (![gContext zero64AtAddress:address error:&error]) {
+        if (![ctx zero64AtAddress:address error:&error]) {
             return SetError(KRWStatusPrimitiveFailed,
                 [NSString stringWithFormat:@"kzero64 %@ failed: %@",
                     Hex64(address),
-                    error.localizedDescription ?: (gContext.lastError ?: @"kzero64 failed")]);
+                    error.localizedDescription ?: (ctx.lastError ?: @"kzero64 failed")]);
         }
         StoreLastError(@"");
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API kzero64 PASS address=%@ elapsed_ms=%llu",
             Hex64(address), ElapsedMilliseconds(start)]];
         return KRWStatusOK;
@@ -510,21 +534,22 @@ int krw_kwrite64_exact(uint64_t address, uint64_t value) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
-        if (!gContext.ready) {
+        KRWContext *ctx = gContext;
+        if (!ctx || !ctx.ready) {
             return SetError(KRWStatusNotReady, @"kwrite64_exact before krw_init");
         }
-        if ([gContext supportsStableSocketCarrier]) {
+        if ([ctx supportsStableSocketCarrier]) {
             return krw_kwritebuf(address, &value, sizeof(value));
         }
         NSError *error = nil;
-        if (![gContext write64ExactAtAddress:address value:value error:&error]) {
+        if (![ctx write64ExactAtAddress:address value:value error:&error]) {
             return SetError(KRWStatusPrimitiveFailed,
                 [NSString stringWithFormat:@"kwrite64_exact %@ failed: %@",
                     Hex64(address),
-                    error.localizedDescription ?: (gContext.lastError ?: @"kwrite64_exact failed")]);
+                    error.localizedDescription ?: (ctx.lastError ?: @"kwrite64_exact failed")]);
         }
         StoreLastError(@"");
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API kwrite64_exact PASS address=%@ value=%@ elapsed_ms=%llu",
             Hex64(address), Hex64(value), ElapsedMilliseconds(start)]];
         return KRWStatusOK;
@@ -537,13 +562,14 @@ int krw_transport_quiesce(uint32_t timeout_ms) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
-        if (!gContext) {
+        KRWContext *ctx = gContext;
+        if (!ctx) {
             return SetError(KRWStatusNotReady,
                 @"transport quiesce requested without a context");
         }
         NSError *error = nil;
         NSTimeInterval timeout = (NSTimeInterval)timeout_ms / 1000.0;
-        if (![gContext quiesceTransportWithTimeout:timeout error:&error]) {
+        if (![ctx quiesceTransportWithTimeout:timeout error:&error]) {
             return SetError(KRWStatusPrimitiveFailed,
                 error.localizedDescription ?: @"ANE unload drain failed");
         }
@@ -566,20 +592,21 @@ int krw_kwrite64_observed(uint64_t address, uint64_t value) {
             return SetError(KRWStatusInvalidArgument,
                 @"kwrite64_observed requires an aligned qword");
         }
-        if (!gContext.isBulkReadSessionActive) {
+        KRWContext *ctx = gContext;
+        if (!ctx.isBulkReadSessionActive) {
             return SetError(KRWStatusNotReady,
                 @"kwrite64_observed requires an open bulk session");
         }
         NSError *error = nil;
-        if (![gContext observedWrite64AtAddress:address value:value
-                                          error:&error]) {
+        if (![ctx observedWrite64AtAddress:address value:value
+                                       error:&error]) {
             return SetError(KRWStatusPrimitiveFailed,
                 [NSString stringWithFormat:
                     @"kwrite64_observed %@ failed: %@", Hex64(address),
-                    error.localizedDescription ?: (gContext.lastError ?: @"observed write failed")]);
+                    error.localizedDescription ?: (ctx.lastError ?: @"observed write failed")]);
         }
         StoreLastError(@"");
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API kwrite64_observed PASS address=%@ elapsed_ms=%llu",
             Hex64(address), ElapsedMilliseconds(start)]];
         return KRWStatusOK;
@@ -595,46 +622,47 @@ int krw_kwritebuf(uint64_t address, const void *input, size_t size) {
     @try {
         int status = ValidateBuffer(address, input, size, @"kwritebuf");
         if (status != KRWStatusOK || size == 0) return status;
-        if ([gContext supportsStableSocketCarrier]) {
-            if (![gContext isStableSocketCarrierActive]) {
+        KRWContext *ctx = gContext;
+        if ([ctx supportsStableSocketCarrier]) {
+            if (![ctx isStableSocketCarrierActive]) {
                 return SetError(KRWStatusNotReady,
                     @"stable socket carrier is not ready for kwritebuf");
             }
             NSError *socketError = nil;
-            if (![gContext socketCarrierWriteAtAddress:address input:input
-                                                  size:size error:&socketError]) {
+            if (![ctx socketCarrierWriteAtAddress:address input:input
+                                               size:size error:&socketError]) {
                 return SetError(KRWStatusPrimitiveFailed,
                     socketError.localizedDescription ?: @"socket write failed");
             }
             StoreLastError(@"");
-            [gContext recordAPIEvent:[NSString stringWithFormat:
+            [ctx recordAPIEvent:[NSString stringWithFormat:
                 @"KRW_API kwritebuf PASS address=%@ size=0x%zx route=socket ane_per_operation=0 neighbors_restored=1 elapsed_ms=%llu",
                 Hex64(address), size, ElapsedMilliseconds(start)]];
             return KRWStatusOK;
         }
-        if (!(gContext.capabilities & KRWCapabilityArbitraryMappedWrite)) {
+        if (!(ctx.capabilities & KRWCapabilityArbitraryMappedWrite)) {
             return SetError(KRWStatusNotReady,
                 @"kwritebuf is unavailable: this profile has no sealed "
                 @"arbitrary-write carrier");
         }
 
         NSError *error = nil;
-        BOOL bulkRoute = gContext.isBulkReadSessionActive;
+        BOOL bulkRoute = ctx.isBulkReadSessionActive;
         BOOL written = bulkRoute ?
-            [gContext observedWriteBufferAtAddress:address input:input
-                                              size:size error:&error] :
-            [gContext cleanWriteAtAddress:address input:input
-                                     size:size error:&error];
+            [ctx observedWriteBufferAtAddress:address input:input
+                                           size:size error:&error] :
+            [ctx cleanWriteAtAddress:address input:input
+                                  size:size error:&error];
         if (!written) {
             return SetError(KRWStatusPrimitiveFailed,
                 [NSString stringWithFormat:@"kwritebuf %@ failed: %@",
                     Hex64(address),
-                    error.localizedDescription ?: (gContext.lastError ?: @"write failed")]);
+                    error.localizedDescription ?: (ctx.lastError ?: @"write failed")]);
         }
         StoreLastError(@"");
         BOOL transientZero =
-            (gContext.capabilities & KRWCapabilityTransientZeroWrite) != 0;
-        [gContext recordAPIEvent:[NSString stringWithFormat:
+            (ctx.capabilities & KRWCapabilityTransientZeroWrite) != 0;
+        [ctx recordAPIEvent:[NSString stringWithFormat:
             @"KRW_API kwritebuf PASS address=%@ size=0x%zx route=%@ transient_zero=%d neighbors_restored=1 elapsed_ms=%llu",
             Hex64(address), size,
             bulkRoute ? @"observed-cache" : @"sealed-exact",
@@ -660,22 +688,23 @@ KRWInfo krw_info(void) {
     [lock lock];
     @try {
         KRWInfo info = {0};
-        if (!gContext.ready) return info;
-        info.kernelSlide = gContext.slide;
-        info.kernelBase = gContext.runtimeKernelBase;
-        info.capabilities = gContext.capabilities;
+        KRWContext *ctx = gContext;
+        if (!ctx || !ctx.ready) return info;
+        info.kernelSlide = ctx.slide;
+        info.kernelBase = ctx.runtimeKernelBase;
+        info.capabilities = ctx.capabilities;
         if (info.capabilities & KRWCapabilityArbitraryMappedRead) {
             info.readableBase = 0xffff800000000000ULL;
             info.readableSize = 0x00007fffffffffffULL;
             info.primitiveReadSize = sizeof(uint64_t);
-            info.sourceGuardSize = [gContext isStableSocketCarrierActive] ?
+            info.sourceGuardSize = [ctx isStableSocketCarrierActive] ?
                 0 : 0x30;
-            info.bulkReadWindowSize = gContext.bulkReadWindowSize;
+            info.bulkReadWindowSize = ctx.bulkReadWindowSize;
             if (info.capabilities & KRWCapabilityArbitraryMappedWrite) {
                 info.reversibleScratchBase =
-                    gContext.reversibleScratchBase;
+                    ctx.reversibleScratchBase;
                 info.reversibleScratchSize =
-                    gContext.reversibleScratchSize;
+                    ctx.reversibleScratchSize;
             }
         }
         return info;
@@ -692,7 +721,8 @@ int krw_run_probe(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
-        return gContext && [gContext supportsStableSocketCarrier] ?
+        KRWContext *ctx = gContext;
+        return ctx && [ctx supportsStableSocketCarrier] ?
             RunStableAPIRegressionLocked() : RunProofLocked();
     } @finally {
         [lock unlock];
@@ -703,18 +733,19 @@ int krw_run_bulk_probe(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
-        if (!gContext.ready) {
+        KRWContext *ctx = gContext;
+        if (!ctx || !ctx.ready) {
             return SetError(KRWStatusNotReady,
                 @"bulk probe requested before init");
         }
-        if ([gContext supportsStableSocketCarrier]) {
+        if ([ctx supportsStableSocketCarrier]) {
             return SetError(KRWStatusInvalidArgument,
                 @"bulk ANE probe is unavailable after socket carrier setup");
         }
         NSError *error = nil;
-        if (![gContext runBulkProbeWithError:&error]) {
+        if (![ctx runBulkProbeWithError:&error]) {
             return SetError(KRWStatusVerificationFailed,
-                error.localizedDescription ?: (gContext.lastError ?: @"bulk probe failed"));
+                error.localizedDescription ?: (ctx.lastError ?: @"bulk probe failed"));
         }
         StoreLastError(@"");
         return KRWStatusOK;
