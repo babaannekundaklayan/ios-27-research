@@ -17,6 +17,10 @@
 #import "transport.h"
 #endif
 
+#ifndef KRW_WEAK
+#define KRW_WEAK __attribute__((weak))
+#endif
+
 static krw_provider_t g_active_provider = {0};
 static bool g_krw_initialized = false;
 static char g_last_krw_error[512] = {0};
@@ -252,51 +256,51 @@ bool krw_observer_write32(uint64_t kaddr, uint32_t value) {
     return krw_observer_write(kaddr, &value, sizeof(value)) == 0;
 }
 
-void krw_set_log_callback(krw_log_callback_t cb) {
+KRW_WEAK void krw_set_log_callback(krw_log_callback_t cb) {
     g_krw_log_cb = cb;
 }
 
-int krw_init(void) {
+KRW_WEAK int krw_init(void) {
     return krw_observer_init();
 }
 
-uint64_t krw_get_agx_va(void) {
+KRW_WEAK uint64_t krw_get_agx_va(void) {
     return 0;
 }
 
-uint64_t krw_get_agx_span(void) {
+KRW_WEAK uint64_t krw_get_agx_span(void) {
     return 0;
 }
 
-uint64_t krw_get_kernel_base(void) {
+KRW_WEAK uint64_t krw_get_kernel_base(void) {
     return krw_observer_get_kernel_base();
 }
 
-uint64_t kread64(uint64_t va) {
+KRW_WEAK uint64_t kread64(uint64_t va) {
     return krw_observer_read64(va);
 }
 
-uint32_t kread32(uint64_t va) {
+KRW_WEAK uint32_t kread32(uint64_t va) {
     return krw_observer_read32(va);
 }
 
-int kwrite32(uint64_t va, uint32_t val) {
+KRW_WEAK int kwrite32(uint64_t va, uint32_t val) {
     return krw_observer_write32(va, val) ? 0 : -1;
 }
 
-void krw_cleanup(void) {
+KRW_WEAK void krw_cleanup(void) {
     krw_observer_cleanup();
 }
 
-void krw_set_mock_provider_enabled(bool enabled) {
+KRW_WEAK void krw_set_mock_provider_enabled(bool enabled) {
     g_krw_mock_provider_enabled = enabled;
 }
 
-bool krw_is_mock_provider_enabled(void) {
+KRW_WEAK bool krw_is_mock_provider_enabled(void) {
     return g_krw_mock_provider_enabled;
 }
 
-__attribute__((weak))
+KRW_WEAK
 BOOL grab_kernelcache_for(NSString * _Nullable os,
                           NSString * _Nullable build,
                           NSString * _Nullable machine,
