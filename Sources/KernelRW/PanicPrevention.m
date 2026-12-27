@@ -5,14 +5,6 @@
 #include "kernel_rw.h"
 #include "PanicPrevention.h"
 
-static inline uint64_t krw_get_agx_va(void) {
-    return krw_observer_get_kernel_base();
-}
-
-static inline void krw_cleanup(void) {
-    krw_observer_cleanup();
-}
-
 static pthread_mutex_t gKrwLock = PTHREAD_MUTEX_INITIALIZER;
 static const uint64_t kKernelMinVA   = 0xFFFFFF8000000000ULL;
 static const int64_t  kMaxGpuWindow  = 0x400000LL; // GPUVA taşma tarama sınırı (4 MB)
