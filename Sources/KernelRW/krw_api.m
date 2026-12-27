@@ -1,4 +1,6 @@
+// krw_api.m (full injected)
 #import "krw_internal.h"
+#import "kernel_rw.h"
 
 #import <mach/mach_time.h>
 #import <os/lock.h>
@@ -242,7 +244,7 @@ static int RunStableAPIRegressionLocked(void) {
     return KRWStatusOK;
 }
 
-int krw_init(krw_log_block_t logger) {
+static int krw_init_internal(krw_log_block_t logger) {
     uint64_t start = mach_absolute_time();
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
@@ -312,6 +314,14 @@ int krw_init(krw_log_block_t logger) {
     } @finally {
         [lock unlock];
     }
+}
+
+int krw_init(void) {
+    return krw_init_internal(nil);
+}
+
+int krw_init_with_logger(krw_log_block_t logger) {
+    return krw_init_internal(logger);
 }
 
 int krw_deinit(void) {
