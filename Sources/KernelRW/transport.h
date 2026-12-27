@@ -20,6 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(nonatomic, readonly) unsigned int qos;
 
++ (instancetype)sharedTransport;
 - (BOOL)startWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable KRWModelLoadResult *)loadModelData:(NSData *)data
                                            tag:(NSString *)tag
