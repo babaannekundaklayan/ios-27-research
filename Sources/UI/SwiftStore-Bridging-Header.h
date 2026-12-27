@@ -6,7 +6,7 @@
 
 /* Core & UI */
 #import "CoreEngine.h"
-#import "performanceOptimization.h"
+#import "PerformanceOptimization.h"
 
 /* KernelRW & ANE Transport */
 #import "PanicPrevention.h"
