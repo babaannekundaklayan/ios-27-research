@@ -19,12 +19,6 @@ targets:
           - UIInterfaceOrientationPortrait
     entitlements:
       path: entitlements.plist
-    dependencies:
-      - framework: IOKit
-      - framework: Metal
-      - framework: IOSurface
-      - framework: UIKit
-      - framework: Foundation
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.research.iosinterface
@@ -43,3 +37,11 @@ targets:
           - $(inherited)
           - -framework
           - IOKit
+          - -framework
+          - Metal
+          - -framework
+          - IOSurface
+          - -framework
+          - UIKit
+          - -framework
+          - Foundation
