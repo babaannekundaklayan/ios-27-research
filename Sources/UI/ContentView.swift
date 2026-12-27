@@ -963,5 +963,65 @@ struct ModeSwitch: View {
                         .background(
                             ZStack {
                                 if mode == m {
-                                    Capsule().fill(Theme.amber)
-                                        .matchedGeometryEffect(
+                                    Capsule()
+                                        .fill(Theme.amber)
+                                        .matchedGeometryEffect(id: "modePill", in: ns)
+                                }
+                            }
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Theme.ink.opacity(0.65), in: Capsule())
+    }
+}
+
+// MARK: - Buton stilleri
+
+struct FilledButtonStyle: ButtonStyle {
+    var tint: Color = Theme.amber
+    var dimsWhenDisabled: Bool = true
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 16, weight: .bold, design: .rounded))
+            .foregroundColor(Theme.ink)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(tint.opacity(isEnabled || !dimsWhenDisabled ? 1.0 : 0.45))
+            )
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+struct OutlineButtonStyle: ButtonStyle {
+    var tint: Color = Theme.amber
+    var height: CGFloat = 50
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15, weight: .bold, design: .rounded))
+            .foregroundColor(tint.opacity(isEnabled ? 1.0 : 0.45))
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(tint.opacity(0.1))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(tint.opacity(isEnabled ? 0.45 : 0.2), lineWidth: 1.5)
+            )
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
