@@ -191,8 +191,10 @@ private final class ChainRunner: ObservableObject {
             bootstrapPath: bootstrapPath,
             onLog: onLog,
             onComplete: { [weak self] succeeded in
-                self?.isRunning = false
-                onComplete(succeeded)
+                Task { @MainActor in
+                    self?.isRunning = false
+                    onComplete(succeeded)
+                }
             }
         )
     }
@@ -693,13 +695,17 @@ struct ContentView: View {
         runner.start(
             bootstrapPath: bootstrapArg,
             onLog: { message in
-                appendLog(message)
+                Task { @MainActor in
+                    appendLog(message)
+                }
             },
             onComplete: { succeeded in
-                appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
-                phase = succeeded ? .success : .failure
-                let generator = UINotificationFeedbackGenerator()
-                generator.notificationOccurred(succeeded ? .success : .error)
+                Task { @MainActor in
+                    appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
+                    phase = succeeded ? .success : .failure
+                    let generator = UINotificationFeedbackGenerator()
+                    generator.notificationOccurred(succeeded ? .success : .error)
+                }
             }
         )
     }
