@@ -123,8 +123,6 @@ struct LogEntry: Identifiable {
 // MARK: - CoreEngine köprüsü (ambiguous shared() çözümleyicisi)
 
 private func safePerformClassSelector(_ cls: AnyClass, selector: Selector) -> AnyObject? {
-    let respondsIMP = class_getClassMethod(cls, #selector(NSObject.responds(to:)))
-    _ = respondsIMP
     guard (cls as AnyObject).responds(to: selector) else {
         return nil
     }
@@ -138,12 +136,9 @@ private func safePerformClassSelector(_ cls: AnyClass, selector: Selector) -> An
 }
 
 @MainActor
-private func engineInstance() -> CoreEngine {
+private func engineInstance() -> CoreEngine? {
     let sel = NSSelectorFromString("shared")
-    guard let obj = safePerformClassSelector(CoreEngine.self, selector: sel) as? CoreEngine else {
-        fatalError("CoreEngine.shared() bulunamadı")
-    }
-    return obj
+    return safePerformClassSelector(CoreEngine.self, selector: sel) as? CoreEngine
 }
 
 // MARK: - Arka plan zincir yürütücüsü
@@ -154,16 +149,22 @@ private func executeChainWorker(
     onComplete: @escaping @Sendable (Bool) -> Void
 ) {
     DispatchQueue.main.async {
-        let engine = engineInstance()
+        guard let engine = engineInstance() else {
+            onLog("CoreEngine.shared() bulunamadı.")
+            onComplete(false)
+            return
+        }
+        let copiedPath = bootstrapPath.map { String($0) }
         DispatchQueue.global(qos: .userInitiated).async {
             let callback: CoreLogCallback = { rawMessage in
                 guard let rawMessage = rawMessage, !rawMessage.isEmpty else { return }
+                let copiedMessage = String(rawMessage)
                 DispatchQueue.main.async {
-                    onLog(rawMessage)
+                    onLog(copiedMessage)
                 }
             }
             let ok = engine.runFullChain(
-                withBootstrapPath: bootstrapPath,
+                withBootstrapPath: copiedPath,
                 entitlements: nil,
                 logCallback: callback
             )
@@ -190,10 +191,8 @@ private final class ChainRunner: ObservableObject {
             bootstrapPath: bootstrapPath,
             onLog: onLog,
             onComplete: { [weak self] succeeded in
-                Task { @MainActor in
-                    self?.isRunning = false
-                    onComplete(succeeded)
-                }
+                self?.isRunning = false
+                onComplete(succeeded)
             }
         )
     }
@@ -212,7 +211,7 @@ struct ContentView: View {
     @State private var targetPidText: String = "0"
     @State private var tweakName: String = "tweak"
     @State private var memoryMB: UInt64 = 0
-    @State private var mockProviderEnabled: Bool = krw_is_mock_provider_enabled()
+    @State private var mockProviderEnabled: Bool = false
 
     @State private var tab: DockTab = .chain
     @State private var installMode: InstallMode = .installOnly
@@ -694,17 +693,13 @@ struct ContentView: View {
         runner.start(
             bootstrapPath: bootstrapArg,
             onLog: { message in
-                Task { @MainActor in
-                    appendLog(message)
-                }
+                appendLog(message)
             },
             onComplete: { succeeded in
-                Task { @MainActor in
-                    appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
-                    phase = succeeded ? .success : .failure
-                    let generator = UINotificationFeedbackGenerator()
-                    generator.notificationOccurred(succeeded ? .success : .error)
-                }
+                appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
+                phase = succeeded ? .success : .failure
+                let generator = UINotificationFeedbackGenerator()
+                generator.notificationOccurred(succeeded ? .success : .error)
             }
         )
     }
@@ -720,10 +715,15 @@ struct ContentView: View {
             pid = parsed
         }
 
+        guard let engine = engineInstance() else {
+            appendLog("CoreEngine.shared() bulunamadı.")
+            return
+        }
+
         let dylib = dylibPath.trimmed
         let plist = plistPath.trimmed
         let plistArg: String? = plist.isEmpty ? nil : plist
-        let ok: Bool = engineInstance().installTweak(
+        let ok: Bool = engine.installTweak(
             atPath: dylib,
             plistPath: plistArg,
             targetPid: pid
@@ -735,13 +735,17 @@ struct ContentView: View {
     private func removeTweak() {
         let name = tweakName.trimmed
         guard !name.isEmpty else { return }
-        let ok: Bool = engineInstance().removeTweakNamed(name)
+        guard let engine = engineInstance() else {
+            appendLog("CoreEngine.shared() bulunamadı.")
+            return
+        }
+        let ok: Bool = engine.removeTweakNamed(name)
         appendLog(ok ? "Tweak kaldırıldı: \(name)" : "Tweak kaldırılamadı.")
         UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .error)
     }
 
     private func cleanupState() {
-        engineInstance().shutdownAndCleanup()
+        engineInstance()?.shutdownAndCleanup()
         logs.removeAll()
         seenCount = 0
         phase = .idle
