@@ -557,6 +557,3 @@ const KRWTargetProfile *KRWTargetProfileFindByIdentifier(NSString *identifier) {
 NSString *KRWTargetProfileName(const KRWTargetProfile *profile) {
     return profile ? @(profile->identifier) : @"unsupported";
 }
-```[cite: 19]
-
-* **Doğrulama:** `ContentView.swift` 126. satır silindikten sonra Swift derleyicisinin `nsObjectClass` uyarısı vermediğini ve `KRWTargetProfileFindByIdentifier` kullanacaksan `target_profile.h` içinde bildiriminin bulunduğunu kontrol et. `iphone14,7-24B156` kaydı sıfır adreslerle durduğu için gerçek kernelcache offset'leri eklenmeden çalışma zamanında tetiklenmemeli[cite: 19].
