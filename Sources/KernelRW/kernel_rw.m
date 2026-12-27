@@ -2,6 +2,8 @@
 #import <Metal/Metal.h>
 #import <UIKit/UIKit.h>
 #import <TargetConditionals.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 #include <errno.h>
 #include <mach/mach.h>
 #include <mach/mach_host.h>
@@ -114,6 +116,11 @@ static inline kern_return_t krw_mach_vm_region(
 #import <IOSurface/IOSurfaceRef.h>
 #import "kernel_rw.h"
 #import "PanicPrevention.h"
+#if defined(__has_include)
+#  if __has_include("transport.h")
+#    import "transport.h"
+#  endif
+#endif
 #pragma clang diagnostic pop
 
 /* Mock krw_provider_t test modu (0 = kapali, 1 = acik) */
@@ -233,6 +240,66 @@ static void observer_log(NSString *fmt, ...);
 const char *krw_get_last_audit_json_path(void);
 const char *krw_get_last_audit_md_path(void);
 void krw_share_last_audit_files(void);
+
+typedef struct {
+    bool classPresent;
+    bool sharedSelectorPresent;
+    bool instanceReady;
+    uintptr_t instancePtr;
+    char className[64];
+    char state[32];
+} krw_transport_status_t;
+
+static krw_transport_status_t krw_probe_transport_status(void) {
+    krw_transport_status_t st;
+    memset(&st, 0, sizeof(st));
+    strlcpy(st.state, "absent", sizeof(st.state));
+
+    Class cls = NSClassFromString(@"KRWTransport");
+    if (!cls) {
+        return st;
+    }
+
+    st.classPresent = true;
+    strlcpy(st.className, class_getName(cls), sizeof(st.className));
+
+    SEL sharedSel = NSSelectorFromString(@"sharedTransport");
+    if (![cls respondsToSelector:sharedSel]) {
+        strlcpy(st.state, "no_shared_selector", sizeof(st.state));
+        return st;
+    }
+
+    st.sharedSelectorPresent = true;
+    id (*msgSendShared)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id instance = msgSendShared(cls, sharedSel);
+    if (!instance) {
+        strlcpy(st.state, "nil_instance", sizeof(st.state));
+        return st;
+    }
+
+    st.instanceReady = true;
+    st.instancePtr = (uintptr_t)(__bridge void *)instance;
+    strlcpy(st.state, "ready", sizeof(st.state));
+    return st;
+}
+
+static void krw_log_transport_status(void) {
+    krw_transport_status_t st = krw_probe_transport_status();
+    if (!st.classPresent) {
+        observer_log(@"Transport: absent (KRWTransport not linked)");
+        return;
+    }
+    if (!st.instanceReady) {
+        observer_log(@"Transport: %s (class=%s)", st.state, st.className);
+        return;
+    }
+    observer_log(@"Transport: ready instance=0x%llx class=%s",
+                 (unsigned long long)st.instancePtr, st.className);
+}
+
+bool krw_is_transport_ready(void) {
+    return krw_probe_transport_status().instanceReady;
+}
 
 static int mock_provider_init(uint64_t *out_kbase, uint64_t *out_kslide) {
     if (out_kbase) *out_kbase = kMockKernelBase;
@@ -755,7 +822,7 @@ static NSArray<NSDictionary *> *scan_mach_and_proc_info_queries(void) {
             @"max_word": [NSString stringWithFormat:@"0x%llx", (unsigned long long)firstObj]
         }];
     }
-       const int procFlavors[] = {
+    const int procFlavors[] = {
         PROC_PIDTASKALLINFO, PROC_PIDTBSDINFO, PROC_PIDTASKINFO,
         PROC_PIDVNODEPATHINFO, PROC_PIDTHREADPATHINFO
     };
@@ -1220,11 +1287,22 @@ static void run_injected_surface_audit_and_report(void) {
     NSString *jsonPath       = [docDir stringByAppendingPathComponent:[NSString stringWithFormat:@"surface_audit_%@.json", ts]];
     NSString *mdPath         = [docDir stringByAppendingPathComponent:[NSString stringWithFormat:@"surface_audit_%@.md", ts]];
     NSString *latestJsonPath = [docDir stringByAppendingPathComponent:@"SurfaceAudit_Latest.json"];
-    NSString *latestMdPath   = [docDir stringByAppendingPathComponent:@"SurfaceAudit_Latest.md"];
+    NSString *latestMdPath   = [docDir stringWithUTF8String:"SurfaceAudit_Latest.md"] ? [docDir stringByAppendingPathComponent:@"SurfaceAudit_Latest.md"] : [docDir stringByAppendingPathComponent:@"SurfaceAudit_Latest.md"];
+
+    krw_transport_status_t trSt = krw_probe_transport_status();
+    NSDictionary *transportDict = @{
+        @"class_present": @(trSt.classPresent),
+        @"shared_selector_present": @(trSt.sharedSelectorPresent),
+        @"instance_ready": @(trSt.instanceReady),
+        @"instance_ptr": [NSString stringWithFormat:@"0x%llx", (unsigned long long)trSt.instancePtr],
+        @"class_name": cstr_to_nsstring(trSt.className),
+        @"state": cstr_to_nsstring(trSt.state)
+    };
 
     NSMutableDictionary *reportObj = [@{
         @"timestamp": ts, @"mode": @"read_only_observer_worse_query",
         @"kbase": @(gKernelBase), @"gpu_va": @(krw_get_agx_va()), @"gpu_span": @(gAgxSpan),
+        @"transport": transportDict,
         @"services": serviceEntries, @"paths": pathEntries
     } mutableCopy];
 
@@ -1242,11 +1320,13 @@ static void run_injected_surface_audit_and_report(void) {
     NSMutableString *md = [NSMutableString stringWithFormat:
         @"# Surface & Neighbor Audit Report\n\n"
         "- Timestamp: %@\n"
-        "- GPU VA: `0x%llx` | Span: `0x%llx` | KBase: `0x%llx`\n\n"
+        "- GPU VA: `0x%llx` | Span: `0x%llx` | KBase: `0x%llx`\n"
+        "- Transport: `%s` (class=`%s`, instance=`0x%llx`)\n\n"
         "## IOKit Services & Neighbors\n\n"
         "| Service | Present | Status | Prop Keys | Neighbors |\n"
         "| --- | --- | --- | --- | --- |\n",
-        ts, (unsigned long long)krw_get_agx_va(), (unsigned long long)gAgxSpan, (unsigned long long)gKernelBase];
+        ts, (unsigned long long)krw_get_agx_va(), (unsigned long long)gAgxSpan, (unsigned long long)gKernelBase,
+        trSt.state, trSt.className, (unsigned long long)trSt.instancePtr];
 
     NSUInteger confirmedCount = 0, gatedCount = 0, absentCount = 0;
     for (NSDictionary *entry in serviceEntries) {
@@ -1300,8 +1380,9 @@ static void run_injected_surface_audit_and_report(void) {
     }
 
     observer_log(@"[SurfaceAudit/Confirmed] %@", confirmedSummaries.count ? [confirmedSummaries componentsJoinedByString:@"; "] : @"none");
-    observer_log(@"[SurfaceAudit] confirmed=%lu gated=%lu absent/other=%lu json=%@ md=%@",
-                 (unsigned long)confirmedCount, (unsigned long)gatedCount, (unsigned long)absentCount, jsonPath, mdPath);
+    observer_log(@"[SurfaceAudit] confirmed=%lu gated=%lu absent/other=%lu transport=%s json=%@ md=%@",
+                 (unsigned long)confirmedCount, (unsigned long)gatedCount, (unsigned long)absentCount,
+                 trSt.state, jsonPath, mdPath);
 
 #if OBSERVER_AUTO_PRESENT_SHARE_SHEET
     krw_share_last_audit_files();
@@ -1719,6 +1800,7 @@ int krw_init(void) {
     if (gKernelBase == 0 && gCustomProvider == NULL) {
         observer_log(@"EnvReadiness: KBase=0, customProvider=none (salt-okunur gozlem/fallback).");
     }
+    krw_log_transport_status();
     if (gKernelBase != 0 && verify_kernel_va_range(gKernelBase)) return KRW_SUCCESS;
 
     if (gCustomProvider != NULL && gCustomProvider->init != NULL) {
