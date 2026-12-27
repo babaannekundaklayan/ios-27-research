@@ -3,6 +3,18 @@
 #include "kernel_rw.h"
 #include "RootCheck.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+extern uint64_t kread64(uint64_t va);
+extern uint32_t kread32(uint64_t va);
+extern int kwrite32(uint64_t va, uint32_t val);
+
+#ifdef __cplusplus
+}
+#endif
+
 // iOS 27.x ARM64e proc / ucred data-only offsets (adjust per kernel build if needed)
 #define PROC_UCRED_OFFSET   0x1A8ULL
 #define UCRED_CR_UID_OFF    0x18ULL
