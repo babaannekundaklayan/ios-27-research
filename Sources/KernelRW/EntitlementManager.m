@@ -8,14 +8,6 @@
 #include "RootCheck.h"
 #include "EntitlementManager.h"
 
-static inline uint64_t kread64(uint64_t kaddr) {
-    return krw_observer_read64(kaddr);
-}
-
-static inline bool kwrite64(uint64_t kaddr, uint64_t value) {
-    return krw_observer_write64(kaddr, value);
-}
-
 #define PROC_UCRED_OFFSET    0x1A8ULL
 #define UCRED_CR_LABEL_OFF   0x78ULL
 #define MACF_SANDBOX_SLOT    0x08ULL
@@ -67,7 +59,7 @@ bool em_expand_sandbox_boundaries(uint64_t proc_addr) {
         return true;
     }
 
-    if (!kwrite64(cr_label + MACF_SANDBOX_SLOT, 0ULL)) {
+    if (!krw_observer_write64(cr_label + MACF_SANDBOX_SLOT, 0ULL)) {
         NSLog(@"[EntitlementManager] failed to clear sandbox label slot");
         return false;
     }
