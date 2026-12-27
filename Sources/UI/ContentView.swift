@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 import Darwin
 
 // MARK: - Tasarım dili
@@ -963,54 +964,4 @@ struct ModeSwitch: View {
                             ZStack {
                                 if mode == m {
                                     Capsule().fill(Theme.amber)
-                                        .matchedGeometryEffect(id: "pill", in: ns)
-                                }
-                            }
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(4)
-        .background(Theme.ink.opacity(0.55), in: Capsule())
-    }
-}
-
-struct FilledButtonStyle: ButtonStyle {
-    var fill: Color = Theme.amber
-    var foreground: Color = Theme.ink
-    var dimsWhenDisabled: Bool = true
-
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 17, weight: .bold, design: .rounded))
-            .foregroundColor(foreground)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background(fill, in: Capsule())
-            .opacity(isEnabled || !dimsWhenDisabled ? 1 : 0.4)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
-struct OutlineButtonStyle: ButtonStyle {
-    var tint: Color
-    var height: CGFloat = 54
-
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 16, weight: .bold, design: .rounded))
-            .foregroundColor(tint)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .overlay(Capsule().strokeBorder(tint.opacity(0.65), lineWidth: 1.5))
-            .opacity(isEnabled ? 1 : 0.35)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
+                                        .matchedGeometryEffect(
