@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 #import "CoreEngine.h"
-#import "PerformanceOptimization.h"
+#import "performanceOptimization.h"
 #import "PanicPrevention.h"
 #import "kernel_rw.h"
 #import "sandbox_escape.h"
