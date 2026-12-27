@@ -5,6 +5,16 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "Sources/**"
+      - "project.yml"
+      - "Info.plist"
+      - "entitlements.plist"
+      - ".github/workflows/**"
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-ipa:
@@ -13,14 +23,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Cache Homebrew & XcodeGen
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/Homebrew
+            /opt/homebrew/Cellar/xcodegen
+          key: ${{ runner.os }}-xcodegen-v1
+
+      - name: Ensure XcodeGen is installed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
 
       - name: Generate Xcode Project
         run: xcodegen generate
-
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 
       - name: Build iOS Archive (Unsigned for Sideloading)
         run: |
@@ -30,19 +51,21 @@ jobs:
             -sdk iphoneos \
             -configuration Release \
             -archivePath build/iOSResearchInterface.xcarchive \
+            -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_IDENTITY="" \
             OTHER_LDFLAGS="-framework IOKit"
 
       - name: Package IPA
         run: |
           mkdir -p build/Payload build/ipa_out
-          cp -r build/iOSResearchInterface.xcarchive/Products/Applications/*.app build/Payload/
-          cd build && zip -r ipa_out/iOSResearchInterface.ipa Payload
+          cp -R build/iOSResearchInterface.xcarchive/Products/Applications/*.app build/Payload/
+          (cd build && zip -qry ipa_out/iOSResearchInterface.ipa Payload)
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: iOSResearchInterface-IPA
           path: build/ipa_out/iOSResearchInterface.ipa
+          retention-days: 7
