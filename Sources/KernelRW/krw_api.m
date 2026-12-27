@@ -1,12 +1,16 @@
-// krw_api.m (full injected)
+// krw_api.m (full injected - Terminus hat + CoreEngine uyumluluk katmani)
 #import "krw_internal.h"
 #import "kernel_rw.h"
 
 #import <mach/mach_time.h>
 #import <os/lock.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 static KRWContext *gContext;
 static krw_log_block_t gLogger;
+static krw_log_callback_t gCL LogCallback;
 static NSString *gLastError = @"";
 static os_unfair_lock gStateLock = OS_UNFAIR_LOCK_INIT;
 static const NSTimeInterval KRWDeinitQuiesceTimeout = 180.0;
@@ -72,6 +76,23 @@ static krw_log_block_t CopyLogger(void) {
     return copied;
 }
 
+static void StoreCLogger(krw_log_callback_t cb) {
+    os_unfair_lock_lock(&gStateLock);
+    gCL_LogCallback = cb;
+    os_unfair_lock_unlock(&gStateLock);
+}
+
+static void EmitCLog(NSString *message) {
+    if (!message.length) return;
+    krw_log_callback_t cb = nil;
+    os_unfair_lock_lock(&gStateLock);
+    cb = gCL_LogCallback;
+    os_unfair_lock_unlock(&gStateLock);
+    if (cb) {
+        cb(message.UTF8String);
+    }
+}
+
 static KRWContext * _Nullable CopyContextLocked(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
@@ -85,6 +106,7 @@ static KRWContext * _Nullable CopyContextLocked(void) {
 static int SetError(KRWStatus status, NSString *message) {
     NSString *safeMsg = [message copy] ?: @"unknown KRW error";
     StoreLastError(safeMsg);
+    EmitCLog([NSString stringWithFormat:@"status=%ld %@", (long)status, safeMsg]);
 
     KRWContext *ctx = CopyContextLocked();
     if (ctx) {
@@ -257,8 +279,10 @@ static int krw_init_internal(krw_log_block_t logger) {
 
         NSError *error = nil;
         if (![gContext initializeWithError:&error]) {
+            NSString *detail = error.localizedDescription ?:
+                (gContext.lastError ?: @"KRW init failed");
             return SetError(KRWStatusPrimitiveFailed,
-                error.localizedDescription ?: (gContext.lastError ?: @"KRW init failed"));
+                [NSString stringWithFormat:@"initializeWithError: %@", detail]);
         }
         if (gContext.staged) {
             StoreLastError(@"slide cached; invoke init again on this boot");
@@ -763,4 +787,46 @@ int krw_run_bulk_probe(void) {
     } @finally {
         [lock unlock];
     }
+}
+
+/* CoreEngine & RootCheck uyumluluk katmani */
+void krw_set_log_callback(krw_log_callback_t _Nullable cb) {
+    StoreCLogger(cb);
+}
+
+uint64_t krw_get_agx_va(void) {
+    return 0;
+}
+
+uint64_t krw_get_agx_span(void) {
+    return 0;
+}
+
+uint64_t krw_get_kernel_base(void) {
+    KRWInfo info = krw_info();
+    return info.kernelBase;
+}
+
+uint64_t kread64(uint64_t va) {
+    uint64_t val = 0;
+    if (krw_kreadbuf(va, &val, sizeof(val)) != KRWStatusOK) {
+        return 0;
+    }
+    return val;
+}
+
+uint32_t kread32(uint64_t va) {
+    uint32_t val = 0;
+    if (krw_kreadbuf(va, &val, sizeof(val)) != KRWStatusOK) {
+        return 0;
+    }
+    return val;
+}
+
+int kwrite32(uint64_t va, uint32_t val) {
+    return krw_kwritebuf(va, &val, sizeof(val));
+}
+
+void krw_cleanup(void) {
+    (void)krw_deinit();
 }
