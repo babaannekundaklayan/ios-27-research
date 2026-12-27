@@ -10,7 +10,7 @@
 
 static KRWContext *gContext;
 static krw_log_block_t gLogger;
-static krw_log_callback_t gCL LogCallback;
+static krw_log_callback_t gCL_LogCallback;
 static NSString *gLastError = @"";
 static os_unfair_lock gStateLock = OS_UNFAIR_LOCK_INIT;
 static const NSTimeInterval KRWDeinitQuiesceTimeout = 180.0;
