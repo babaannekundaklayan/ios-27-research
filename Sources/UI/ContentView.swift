@@ -122,12 +122,26 @@ struct LogEntry: Identifiable {
 
 // MARK: - CoreEngine köprüsü (ambiguous shared() çözümleyicisi)
 
+private func safePerformClassSelector(_ cls: AnyClass, selector: Selector) -> AnyObject? {
+    let nsObjectClass: NSObject.Type = NSObject.self
+    let respondsIMP = class_getClassMethod(cls, #selector(NSObject.responds(to:)))
+    _ = respondsIMP
+    guard (cls as AnyObject).responds(to: selector) else {
+        return nil
+    }
+    typealias FactoryIMP = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
+    guard let method = class_getClassMethod(cls, selector) else {
+        return nil
+    }
+    let imp = method_getImplementation(method)
+    let fn = unsafeBitCast(imp, to: FactoryIMP.self)
+    return fn(cls, selector)?.takeUnretainedValue()
+}
+
 @MainActor
 private func engineInstance() -> CoreEngine {
     let sel = NSSelectorFromString("shared")
-    guard CoreEngine.responds(to: sel),
-          let unmanaged = CoreEngine.perform(sel),
-          let obj = unmanaged.takeUnretainedValue() as? CoreEngine else {
+    guard let obj = safePerformClassSelector(CoreEngine.self, selector: sel) as? CoreEngine else {
         fatalError("CoreEngine.shared() bulunamadı")
     }
     return obj
@@ -636,12 +650,10 @@ struct ContentView: View {
             return
         }
         let sharedSel = NSSelectorFromString("sharedTransport")
-        guard cls.responds(to: sharedSel),
-              let unmanaged = cls.perform(sharedSel) else {
+        guard let transport = safePerformClassSelector(cls, selector: sharedSel) else {
             appendLog("KRWTransport.sharedTransport() çağrılamadı.")
             return
         }
-        let transport = unmanaged.takeUnretainedValue()
         let path = transportModelPath.trimmed
         if path.isEmpty || !FileManager.default.fileExists(atPath: path) {
             appendLog("KRWTransport hazır; model dosyası bulunamadı (\(path.isEmpty ? "boş" : path)).")
