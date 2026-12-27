@@ -13,7 +13,6 @@ typedef void (^CoreLogCallback)(NSString * _Nullable message);
 @interface CoreEngine : NSObject
 
 + (instancetype)sharedEngine;
-+ (instancetype)shared;
 
 - (BOOL)runFullChainWithBootstrapPath:(nullable NSString *)bootstrapTarPath
                          entitlements:(nullable NSString *)entitlementsXml
