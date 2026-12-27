@@ -60,7 +60,8 @@ typedef struct {
 /// and stops ANE.
 /// Public buffer reads and writes then use the socket in chunks of at most
 /// eight bytes, with write readback and rollback on failure.
-FOUNDATION_EXPORT int krw_init(krw_log_block_t _Nullable logger);
+FOUNDATION_EXPORT int krw_init(void);
+FOUNDATION_EXPORT int krw_init_with_logger(krw_log_block_t _Nullable logger);
 FOUNDATION_EXPORT int krw_deinit(void);
 FOUNDATION_EXPORT int krw_kreadbuf(uint64_t kaddr,
                                    void *output,
