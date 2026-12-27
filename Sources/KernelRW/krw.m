@@ -405,10 +405,4 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
 }
 
 @end
-```[cite: 14, 15]
 
-<ElicitationsGroup message="Bir sonraki adımda hangisini doğrulayalım?">
-  <Elicitation label="target_profile.m'yi paylaş" query="target_profile.m dosyasını paylaşıyorum; iPhone14,7 24B156 profilinin soket ve yetenek bayraklarını kontrol et."/>
-  <Elicitation label="krw-load-journal.txt oku" query="krw-load-journal.txt içeriğini kontrol edip ANE veya taşıyıcı tarafındaki ilk hatayı bulalım."/>
-  <Elicitation label="Orijinal krw gövdesini taşı" query="Orijinal krw.m gövdesini stub yerine taşırken dikkat etmem gereken metot listesi nedir?"/>
-</ElicitationsGroup>
