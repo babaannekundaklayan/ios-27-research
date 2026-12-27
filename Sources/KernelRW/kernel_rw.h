@@ -1,51 +1,57 @@
-#ifndef kernel_rw_h
-#define kernel_rw_h
+#ifndef KERNEL_RW_H
+#define KERNEL_RW_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+
+#ifdef __OBJC__
+#import <Foundation/Foundation.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define KRW_SUCCESS                0
-#define KRW_ERR_SERVICE_NOT_FOUND -11
-#define KRW_ERR_OPEN_FAILED       -12
-#define KRW_ERR_SURFACE_CREATE    -13
-#define KRW_ERR_F1_SURFACE        -14
-#define KRW_ERR_LOOKUP            -15
-#define KRW_ERR_BASE_ADDRESS      -16
-#define KRW_ERR_METAL             -17
-#define KRW_ERR_NO_KVA_LEAK       -18
-#define KRW_ERR_AGX_MAP           -20
-
-typedef struct {
-    int (*init)(uint64_t *out_kbase, uint64_t *out_kslide);
-    uint64_t (*kread64)(uint64_t kaddr);
-    bool (*kwrite64)(uint64_t kaddr, uint64_t value);
-    void (*cleanup)(void);
+typedef struct krw_provider {
+    const char *name;
+    void *ctx;
+    int (*init)(void *ctx);
+    void (*cleanup)(void *ctx);
+    int (*kread)(void *ctx, uint64_t kaddr, void *uaddr, size_t size);
+    int (*kwrite)(void *ctx, uint64_t kaddr, const void *uaddr, size_t size);
+    int (*physread)(void *ctx, uint64_t paddr, void *uaddr, size_t size);
+    int (*physwrite)(void *ctx, uint64_t paddr, const void *uaddr, size_t size);
+    uint64_t (*get_kbase)(void *ctx);
+    uint64_t (*get_kslide)(void *ctx);
 } krw_provider_t;
 
-typedef void (*krw_log_callback_t)(const char *message);
+const char *krw_observer_last_error(void);
+void krw_observer_register_provider(const krw_provider_t *provider);
+int krw_observer_init(void);
+bool krw_observer_is_ready(void);
+const char *krw_observer_active_backend_name(void);
+bool krw_observer_probe_transport_status(char *status_buf, size_t status_buf_len);
+void krw_observer_cleanup(void);
 
-void krw_register_provider(const krw_provider_t *provider);
-void krw_set_log_callback(krw_log_callback_t cb);
+int krw_observer_read(uint64_t kaddr, void *uaddr, size_t size);
+int krw_observer_write(uint64_t kaddr, const void *uaddr, size_t size);
+int krw_observer_read_phys(uint64_t paddr, void *uaddr, size_t size);
+int krw_observer_write_phys(uint64_t paddr, const void *uaddr, size_t size);
 
-int krw_init(void);
-void krw_cleanup(void);
+uint64_t krw_observer_get_kernel_base(void);
+uint64_t krw_observer_get_kernel_slide(void);
+uint64_t krw_observer_read64(uint64_t kaddr);
+uint32_t krw_observer_read32(uint64_t kaddr);
+bool krw_observer_write64(uint64_t kaddr, uint64_t value);
+bool krw_observer_write32(uint64_t kaddr, uint32_t value);
 
-uint64_t krw_get_kernel_base(void);
-uint64_t krw_get_kernel_slide(void);
-uint64_t krw_get_agx_va(void);
-uint64_t krw_get_agx_span(void);
-
-uint64_t kread64(uint64_t kaddr);
-bool kwrite64(uint64_t kaddr, uint64_t value);
-uint32_t kread32(uint64_t kaddr);
-bool kwrite32(uint64_t kaddr, uint32_t value);
+#ifdef __OBJC__
+NSArray<NSString *> *krw_observer_run_audit_suite(void);
+#endif
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* kernel_rw_h */
+#endif /* KERNEL_RW_H */
