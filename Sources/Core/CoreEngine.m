@@ -49,7 +49,7 @@ static void set_active_krw_log_callback(CoreLogCallback _Nullable cb, uint64_t t
 
 static BOOL copy_active_krw_log_callback(CoreLogCallback _Nullable * _Nonnull outCb, uint64_t * _Nonnull outToken) {
     os_unfair_lock_lock(&gCoreStateLock);
-    CoreLogCallback cb = gActiveKrwLogCallback;
+    CoreLogCallback cb = gActiveKrwLogCallback ? [gActiveKrwLogCallback copy] : nil;
     uint64_t token = gActiveKrwRunToken;
     os_unfair_lock_unlock(&gCoreStateLock);
 
@@ -78,9 +78,11 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     NSString *immutableMsg = [[NSString alloc] initWithUTF8String:message];
     if (!immutableMsg) return;
 
+    CoreLogCallback capturedCb = [cb copy];
+    NSString *capturedMsg = [immutableMsg copy];
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!is_krw_run_token_valid(token)) return;
-        cb(immutableMsg);
+        if (!is_krw_run_token_valid(token) || !capturedCb || !capturedMsg) return;
+        capturedCb(capturedMsg);
     });
 }
 
@@ -127,11 +129,13 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     NSLog(@"[ObserverCore] %@", immutableMsg);
     if (!cb || ![self isRunTokenActive:runToken]) return;
 
+    CoreLogCallback capturedCb = [cb copy];
+    NSString *capturedMsg = [immutableMsg copy];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         __strong typeof(self) strongSelf = weakSelf;
-        if (!strongSelf || ![strongSelf isRunTokenActive:runToken]) return;
-        cb(immutableMsg);
+        if (!strongSelf || ![strongSelf isRunTokenActive:runToken] || !capturedCb || !capturedMsg) return;
+        capturedCb(capturedMsg);
     });
 }
 
@@ -310,7 +314,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
 }
 
 - (void)shutdownAndCleanup {
-    dispatch_sync(core_state_barrier_queue(), ^{
+    void (^cleanupBlock)(void) = ^{
         uint64_t tokenToInvalidate = 0;
         os_unfair_lock_lock(&gCoreStateLock);
         tokenToInvalidate = self.currentRunToken;
@@ -326,7 +330,13 @@ static void core_krw_log_bridge(const char * _Nullable message) {
             self.sandboxHandle = -1;
         }
         pp_safe_cleanup();
-    });
+    };
+
+    if (dispatch_get_specific("com.research.coreengine.barrier") != NULL) {
+        cleanupBlock();
+    } else {
+        dispatch_sync(core_state_barrier_queue(), cleanupBlock);
+    }
 }
 
 @end
