@@ -21,6 +21,7 @@ static krw_provider_t g_active_provider = {0};
 static bool g_krw_initialized = false;
 static char g_last_krw_error[512] = {0};
 static krw_log_callback_t g_krw_log_cb = NULL;
+static bool g_krw_mock_provider_enabled = false;
 
 static void set_krw_error(const char *fmt, ...) {
     va_list args;
@@ -285,6 +286,29 @@ int kwrite32(uint64_t va, uint32_t val) {
 
 void krw_cleanup(void) {
     krw_observer_cleanup();
+}
+
+void krw_set_mock_provider_enabled(bool enabled) {
+    g_krw_mock_provider_enabled = enabled;
+}
+
+bool krw_is_mock_provider_enabled(void) {
+    return g_krw_mock_provider_enabled;
+}
+
+__attribute__((weak))
+BOOL grab_kernelcache_for(NSString * _Nullable os,
+                          NSString * _Nullable build,
+                          NSString * _Nullable machine,
+                          NSString * _Nullable board,
+                          NSString * _Nullable outPath) {
+    (void)os;
+    (void)build;
+    (void)machine;
+    (void)board;
+    (void)outPath;
+    set_krw_error("grab_kernelcache_for stubbed (no downloader linked)");
+    return NO;
 }
 
 static NSString *read_sysctl_string(const char *name) {
