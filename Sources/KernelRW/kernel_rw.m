@@ -163,14 +163,14 @@ bool krw_observer_probe_transport_status(char *status_buf, size_t status_buf_len
         bool hasStart = [transportCls instancesRespondToSelector:startSel];
 
         SEL sharedSel = NSSelectorFromString(@"sharedTransport");
-        if ([transportCls respondsToSelector:sharedSel]) {
+        if ([(id)transportCls respondsToSelector:sharedSel]) {
             id (*msgSendShared)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
             id shared = msgSendShared((id)transportCls, sharedSel);
             if (shared) {
                 if (status_buf && status_buf_len > 0) {
                     snprintf(status_buf, status_buf_len,
                              "KRWTransport shared instance active (%s)",
-                             class_getName([shared class]));
+                             object_getClassName(shared));
                 }
                 return true;
             }
