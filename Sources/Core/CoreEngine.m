@@ -13,17 +13,17 @@
 #import "PerformanceOptimization.h"
 
 static __weak CoreEngine *gActiveCoreEngine = nil;
-static CoreLogCallback gActiveKrwLogCallback = nil;
+static CoreLogCallback _Nullable gActiveKrwLogCallback = nil;
 static os_unfair_lock gCoreLogLock = OS_UNFAIR_LOCK_INIT;
 
-static void set_active_krw_log_callback(nullable CoreLogCallback cb) {
+static void set_active_krw_log_callback(CoreLogCallback _Nullable cb) {
     CoreLogCallback copied = cb ? [cb copy] : nil;
     os_unfair_lock_lock(&gCoreLogLock);
     gActiveKrwLogCallback = copied;
     os_unfair_lock_unlock(&gCoreLogLock);
 }
 
-static nullable CoreLogCallback copy_active_krw_log_callback(void) {
+static CoreLogCallback _Nullable copy_active_krw_log_callback(void) {
     os_unfair_lock_lock(&gCoreLogLock);
     CoreLogCallback copied = gActiveKrwLogCallback ? [gActiveKrwLogCallback copy] : nil;
     os_unfair_lock_unlock(&gCoreLogLock);
@@ -64,7 +64,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     return [self sharedEngine];
 }
 
-- (void)emitLog:(nullable CoreLogCallback)cb format:(NSString *)fmt, ... {
+- (void)emitLog:(CoreLogCallback _Nullable)cb format:(NSString *)fmt, ... {
     if (!fmt) return;
     va_list args;
     va_start(args, fmt);
@@ -104,7 +104,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     return @"sandbox_extension_consumed";
 }
 
-- (void)logSystemTelemetry:(nullable CoreLogCallback)logCallback {
+- (void)logSystemTelemetry:(CoreLogCallback _Nullable)logCallback {
     NSString *machine = [self readSysctlString:"hw.machine"];
     NSString *osBuild = [self readSysctlString:"kern.osversion"];
     NSString *osRelease = [self readSysctlString:"kern.osrelease"];
@@ -122,7 +122,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
           machine, osStr, osBuild, bundleId, getpid(), getuid()];
 }
 
-- (void)logWorseQueryProbeWithTarget:(nullable NSString *)targetPath logCallback:(nullable CoreLogCallback)logCallback {
+- (void)logWorseQueryProbeWithTarget:(NSString * _Nullable)targetPath logCallback:(CoreLogCallback _Nullable)logCallback {
     const char *grpC = se_get_group();
     NSString *grp = grpC ? [NSString stringWithUTF8String:grpC] : @"group.com.research.iosinterface";
     NSURL *groupURL = [[NSFileManager defaultManager]
@@ -134,7 +134,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
           groupURL ? groupURL.path : @"nil (free-profile expected)"];
 }
 
-- (void)logSandboxProbeWithTag:(NSString *)tag logCallback:(nullable CoreLogCallback)logCallback {
+- (void)logSandboxProbeWithTag:(NSString *)tag logCallback:(CoreLogCallback _Nullable)logCallback {
     NSString *homeDir = NSHomeDirectory() ?: @"";
     NSString *tmpDir = NSTemporaryDirectory() ?: @"";
 
@@ -171,9 +171,9 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     }
 }
 
-- (BOOL)runFullChainWithBootstrapPath:(nullable NSString *)bootstrapTarPath
-                         entitlements:(nullable NSString *)entitlementsXml
-                          logCallback:(nullable CoreLogCallback)logCallback {
+- (BOOL)runFullChainWithBootstrapPath:(NSString * _Nullable)bootstrapTarPath
+                         entitlements:(NSString * _Nullable)entitlementsXml
+                          logCallback:(CoreLogCallback _Nullable)logCallback {
     (void)bootstrapTarPath;
     (void)entitlementsXml;
 
@@ -230,7 +230,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
 }
 
 - (BOOL)installTweakAtPath:(NSString *)dylibPath
-                 plistPath:(nullable NSString *)plistPath
+                 plistPath:(NSString * _Nullable)plistPath
                  targetPid:(pid_t)pid {
     (void)dylibPath;
     (void)plistPath;
