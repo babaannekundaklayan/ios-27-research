@@ -2,8 +2,6 @@
 #include <unistd.h>
 #include <string.h>
 #include <errno.h>
-#include <stdbool.h>
-#include <stdint.h>
 #include <sys/sysctl.h>
 #include <sys/stat.h>
 #include <mach/mach.h>
@@ -13,13 +11,20 @@
 #import "PanicPrevention.h"
 #import "PerformanceOptimization.h"
 
-typedef void (*krw_log_callback_t)(const char *message);
+typedef void (*krw_log_callback_t)(const char * _Nullable message);
+
+extern void krw_set_log_callback(krw_log_callback_t _Nullable cb);
+extern int krw_init(void);
+extern uint64_t krw_get_agx_va(void);
+extern uint64_t krw_get_agx_span(void);
+extern uint64_t krw_get_kernel_base(void);
+extern uint64_t kread64(uint64_t va);
+extern void krw_cleanup(void);
 
 static __weak CoreEngine *gActiveCoreEngine = nil;
 static CoreLogCallback gActiveKrwLogCallback = nil;
-static krw_log_callback_t gCoreKrwLogBridge = NULL;
 
-static void core_krw_log_bridge(const char *message) {
+static void core_krw_log_bridge(const char * _Nullable message) {
     if (!message) return;
     NSString *msg = [NSString stringWithUTF8String:message];
     if (!msg) return;
@@ -30,37 +35,6 @@ static void core_krw_log_bridge(const char *message) {
             cb(msg);
         });
     }
-}
-
-static inline void krw_set_log_callback(krw_log_callback_t cb) {
-    gCoreKrwLogBridge = cb;
-    if (cb) {
-        core_krw_log_bridge("KRW observer log callback registered");
-    }
-}
-
-static inline int krw_init(void) {
-    return krw_observer_init();
-}
-
-static inline uint64_t krw_get_agx_va(void) {
-    return krw_observer_get_kernel_base();
-}
-
-static inline uint64_t krw_get_agx_span(void) {
-    return 0ULL;
-}
-
-static inline uint64_t krw_get_kernel_base(void) {
-    return krw_observer_get_kernel_base();
-}
-
-static inline uint64_t kread64(uint64_t kaddr) {
-    return krw_observer_read64(kaddr);
-}
-
-static inline void krw_cleanup(void) {
-    krw_observer_cleanup();
 }
 
 @interface CoreEngine ()
@@ -83,7 +57,7 @@ static inline void krw_cleanup(void) {
     return [self sharedEngine];
 }
 
-- (void)emitLog:(CoreLogCallback)cb format:(NSString *)fmt, ... {
+- (void)emitLog:(nullable CoreLogCallback)cb format:(NSString *)fmt, ... {
     if (!fmt) return;
     va_list args;
     va_start(args, fmt);
@@ -120,7 +94,7 @@ static inline void krw_cleanup(void) {
     return @"sandbox_extension_consumed";
 }
 
-- (void)logSystemTelemetry:(CoreLogCallback)logCallback {
+- (void)logSystemTelemetry:(nullable CoreLogCallback)logCallback {
     NSString *machine = [self readSysctlString:"hw.machine"];
     NSString *osBuild = [self readSysctlString:"kern.osversion"];
     NSString *osRelease = [self readSysctlString:"kern.osrelease"];
@@ -138,7 +112,7 @@ static inline void krw_cleanup(void) {
           machine, osStr, osBuild, bundleId, getpid(), getuid()];
 }
 
-- (void)logWorseQueryProbeWithTarget:(NSString *)targetPath logCallback:(CoreLogCallback)logCallback {
+- (void)logWorseQueryProbeWithTarget:(nullable NSString *)targetPath logCallback:(nullable CoreLogCallback)logCallback {
     const char *grpC = se_get_group();
     NSString *grp = grpC ? [NSString stringWithUTF8String:grpC] : @"group.com.research.iosinterface";
     NSURL *groupURL = [[NSFileManager defaultManager]
@@ -150,7 +124,7 @@ static inline void krw_cleanup(void) {
           groupURL ? groupURL.path : @"nil (free-profile expected)"];
 }
 
-- (void)logSandboxProbeWithTag:(NSString *)tag logCallback:(CoreLogCallback)logCallback {
+- (void)logSandboxProbeWithTag:(NSString *)tag logCallback:(nullable CoreLogCallback)logCallback {
     NSString *homeDir = NSHomeDirectory() ?: @"";
     NSString *tmpDir = NSTemporaryDirectory() ?: @"";
 
@@ -187,9 +161,9 @@ static inline void krw_cleanup(void) {
     }
 }
 
-- (BOOL)runFullChainWithBootstrapPath:(NSString *)bootstrapTarPath
-                         entitlements:(NSString *)entitlementsXml
-                          logCallback:(CoreLogCallback)logCallback {
+- (BOOL)runFullChainWithBootstrapPath:(nullable NSString *)bootstrapTarPath
+                         entitlements:(nullable NSString *)entitlementsXml
+                          logCallback:(nullable CoreLogCallback)logCallback {
     (void)bootstrapTarPath;
     (void)entitlementsXml;
 
@@ -246,7 +220,7 @@ static inline void krw_cleanup(void) {
 }
 
 - (BOOL)installTweakAtPath:(NSString *)dylibPath
-                 plistPath:(NSString *)plistPath
+                 plistPath:(nullable NSString *)plistPath
                  targetPid:(pid_t)pid {
     (void)dylibPath;
     (void)plistPath;
@@ -273,3 +247,5 @@ static inline void krw_cleanup(void) {
     }
     pp_safe_cleanup();
 }
+
+@end
