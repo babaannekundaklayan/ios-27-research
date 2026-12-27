@@ -59,12 +59,10 @@ bool ti_inject_into_process(pid_t target_pid, const char *dylib_path) {
     if (target_pid <= 0 || !dylib_path || dylib_path[0] == '\0') return false;
     if (access(dylib_path, R_OK) != 0) return false;
 
-    // Verify target process exists before signaling reload
     if (kill(target_pid, 0) != 0) {
         return false;
     }
 
-    // Trigger soft reload / userspace hook refresh on target process
     return (kill(target_pid, SIGHUP) == 0);
 }
 
@@ -79,11 +77,11 @@ bool ti_remove_tweak(const char *tweak_name) {
                              [baseName stringByAppendingPathExtension:@"plist"]];
 
     bool removedAny = false;
-    if ([fm fileExistsAtPath:dylibTarget]) {
-        removedAny |= [fm removeItemAtPath:dylibTarget error:nil];
+    if ([fm fileExistsAtPath:dylibTarget] && [fm removeItemAtPath:dylibTarget error:nil]) {
+        removedAny = true;
     }
-    if ([fm fileExistsAtPath:plistTarget]) {
-        removedAny |= [fm removeItemAtPath:plistTarget error:nil];
+    if ([fm fileExistsAtPath:plistTarget] && [fm removeItemAtPath:plistTarget error:nil]) {
+        removedAny = true;
     }
     return removedAny;
 }
