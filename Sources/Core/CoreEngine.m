@@ -35,28 +35,21 @@ static uint64_t next_run_token(void) {
 
 static void set_active_krw_log_callback(CoreLogCallback _Nullable cb, uint64_t token) {
     CoreLogCallback copied = cb ? [cb copy] : nil;
-    CoreLogCallback oldCallback = nil;
 
     os_unfair_lock_lock(&gCoreStateLock);
     if (copied != nil) {
-        oldCallback = gActiveKrwLogCallback;
         gActiveKrwLogCallback = copied;
         gActiveKrwRunToken = token;
-        copied = nil;
     } else if (token == 0 || gActiveKrwRunToken == token) {
-        oldCallback = gActiveKrwLogCallback;
         gActiveKrwLogCallback = nil;
         gActiveKrwRunToken += 1;
     }
     os_unfair_lock_unlock(&gCoreStateLock);
-
-    oldCallback = nil;
-    copied = nil;
 }
 
 static BOOL copy_active_krw_log_callback(CoreLogCallback _Nullable * _Nonnull outCb, uint64_t * _Nonnull outToken) {
     os_unfair_lock_lock(&gCoreStateLock);
-    CoreLogCallback cb = gActiveKrwLogCallback ? [gActiveKrwLogCallback copy] : nil;
+    CoreLogCallback cb = gActiveKrwLogCallback;
     uint64_t token = gActiveKrwRunToken;
     os_unfair_lock_unlock(&gCoreStateLock);
 
@@ -134,13 +127,11 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     NSLog(@"[ObserverCore] %@", immutableMsg);
     if (!cb || ![self isRunTokenActive:runToken]) return;
 
-    CoreLogCallback targetCb = cb;
     __weak typeof(self) weakSelf = self;
-
     dispatch_async(dispatch_get_main_queue(), ^{
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf || ![strongSelf isRunTokenActive:runToken]) return;
-        targetCb(immutableMsg);
+        cb(immutableMsg);
     });
 }
 
@@ -244,85 +235,62 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     (void)bootstrapTarPath;
     (void)entitlementsXml;
 
-    __block BOOL completed = NO;
-    dispatch_sync(core_state_barrier_queue(), ^{
-        krw_set_log_callback(NULL);
+    uint64_t runToken = next_run_token();
+    os_unfair_lock_lock(&gCoreStateLock);
+    self.currentRunToken = runToken;
+    os_unfair_lock_unlock(&gCoreStateLock);
 
-        uint64_t runToken = next_run_token();
-        os_unfair_lock_lock(&gCoreStateLock);
-        self.currentRunToken = runToken;
-        os_unfair_lock_unlock(&gCoreStateLock);
+    CoreLogCallback safeCallback = logCallback ? [logCallback copy] : nil;
 
-        CoreLogCallback safeCallback = logCallback ? [logCallback copy] : nil;
+    po_reset_metrics();
+    po_begin_timer("observer_total");
 
-        po_reset_metrics();
-        po_begin_timer("observer_total");
+    [self emitLog:safeCallback runToken:runToken format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif (worse_query + ücretsiz profil)."];
+    [self logSystemTelemetry:safeCallback runToken:runToken];
 
-        [self emitLog:safeCallback runToken:runToken format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif (worse_query + ücretsiz profil)."];
-        [self logSystemTelemetry:safeCallback runToken:runToken];
+    [self emitLog:safeCallback runToken:runToken format:@"[1/3] Sandbox öncesi erişim ve worse_query profil durumu ölçülüyor..."];
+    [self logSandboxProbeWithTag:@"pre" logCallback:safeCallback runToken:runToken];
+    [self logWorseQueryProbeWithTarget:@"/var/mobile" logCallback:safeCallback runToken:runToken];
 
-        [self emitLog:safeCallback runToken:runToken format:@"[1/3] Sandbox öncesi erişim ve worse_query profil durumu ölçülüyor..."];
-        [self logSandboxProbeWithTag:@"pre" logCallback:safeCallback runToken:runToken];
-        [self logWorseQueryProbeWithTarget:@"/var/mobile" logCallback:safeCallback runToken:runToken];
+    po_begin_timer("obs_sandbox");
+    self.sandboxHandle = se_init("/var/mobile");
+    double t1 = po_end_timer_ms("obs_sandbox");
+    NSString *handleRole = [self classifySandboxHandle:self.sandboxHandle];
+    [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/SE] se_init handle=%lld (%@) (%.2f ms).",
+          self.sandboxHandle, handleRole, t1];
 
-        po_begin_timer("obs_sandbox");
-        self.sandboxHandle = se_init("/var/mobile");
-        double t1 = po_end_timer_ms("obs_sandbox");
-        NSString *handleRole = [self classifySandboxHandle:self.sandboxHandle];
-        [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/SE] se_init handle=%lld (%@) (%.2f ms).",
-              self.sandboxHandle, handleRole, t1];
+    [self emitLog:safeCallback runToken:runToken format:@"[1/3] Sandbox sonrası erişim durumu ölçülüyor..."];
+    [self logSandboxProbeWithTag:@"post" logCallback:safeCallback runToken:runToken];
 
-        [self emitLog:safeCallback runToken:runToken format:@"[1/3] Sandbox sonrası erişim durumu ölçülüyor..."];
-        [self logSandboxProbeWithTag:@"post" logCallback:safeCallback runToken:runToken];
+    po_begin_timer("obs_driver");
+    [self emitLog:safeCallback runToken:runToken format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
 
-        po_begin_timer("obs_driver");
-        [self emitLog:safeCallback runToken:runToken format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
+    set_active_krw_log_callback(safeCallback, runToken);
+    krw_set_log_callback(core_krw_log_bridge);
 
-        set_active_krw_log_callback(safeCallback, runToken);
-        krw_set_log_callback(core_krw_log_bridge);
+    int krwRet = krw_init();
+    double t2 = po_end_timer_ms("obs_driver");
 
-        int krwRet = krw_init();
-        double t2 = po_end_timer_ms("obs_driver");
+    uint64_t rawGpuVa = krw_get_agx_va();
+    uint64_t span = krw_get_agx_span();
+    uint64_t kbase = krw_get_kernel_base();
 
-        uint64_t rawGpuVa = krw_get_agx_va();
-        uint64_t span = krw_get_agx_span();
-        uint64_t kbase = krw_get_kernel_base();
+    [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/IOKit] krw_init dönüş=%d | GPUVA=0x%llx | Span=0x%llx | KBase=0x%llx (%.2f ms).",
+          krwRet, rawGpuVa, span, kbase, t2];
 
-        [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/IOKit] krw_init dönüş=%d | GPUVA=0x%llx | Span=0x%llx | KBase=0x%llx (%.2f ms).",
-              krwRet, rawGpuVa, span, kbase, t2];
+    if (kbase != 0) {
+        uint64_t probeVal = kread64(kbase);
+        [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] kread64(0x%llx) -> 0x%llx", kbase, probeVal];
+    } else {
+        [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] Geçerli KVA tabanı yakalanmadı; yazma veya proc_t taraması atlandı."];
+    }
 
-        if (kbase != 0) {
-            uint64_t probeVal = kread64(kbase);
-            [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] kread64(0x%llx) -> 0x%llx", kbase, probeVal];
-        } else {
-            [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] Geçerli KVA tabanı yakalanmadı; yazma veya proc_t taraması atlandı."];
-        }
+    double tTotal = po_end_timer_ms("observer_total");
+    uint64_t memMB = po_get_resident_memory_bytes() / (1024 * 1024);
+    [self emitLog:safeCallback runToken:runToken format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
 
-        double tTotal = po_end_timer_ms("observer_total");
-        uint64_t memMB = po_get_resident_memory_bytes() / (1024 * 1024);
-        [self emitLog:safeCallback runToken:runToken format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
-
-        krw_set_log_callback(NULL);
-        set_active_krw_log_callback(nil, runToken);
-        krw_cleanup();
-
-        if (self.sandboxHandle >= 0) {
-            se_release(self.sandboxHandle);
-            self.sandboxHandle = -1;
-        }
-        pp_safe_cleanup();
-
-        os_unfair_lock_lock(&gCoreStateLock);
-        if (self.currentRunToken == runToken) {
-            self.currentRunToken = 0;
-        }
-        os_unfair_lock_unlock(&gCoreStateLock);
-
-        safeCallback = nil;
-        completed = YES;
-    });
-
-    return completed;
+    [self shutdownAndCleanup];
+    return YES;
 }
 
 - (BOOL)installTweakAtPath:(NSString *)dylibPath
