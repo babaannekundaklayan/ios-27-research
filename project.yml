@@ -25,8 +25,6 @@ targets:
       - framework: IOSurface
       - framework: UIKit
       - framework: Foundation
-      - sdk: AppleNeuralEngine.framework
-        optional: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.research.iosinterface
