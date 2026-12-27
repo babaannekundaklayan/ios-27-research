@@ -1,4 +1,4 @@
-// krw.m (A + B birleştirilmiş iskelet — krw_api.m uyumlu)
+// krw.m (full injected)
 #import "krw_internal.h"
 
 #import "kaslr_slide.h"
@@ -59,11 +59,6 @@ _Static_assert(HOST_VM_INFO64_COUNT == 0x68,
 _Static_assert(HOST_EXTMOD_INFO64_COUNT == 0x0c,
                "HOST_EXTMOD_INFO64 count changed");
 
-static BOOL IsCanonicalKernelAddress(uint64_t address) {
-    uint64_t normalized = address | 0x0f00000000000000ULL;
-    return (normalized & 0xffff800000000000ULL) == 0xffff800000000000ULL;
-}
-
 static NSString *Hex64(uint64_t value) {
     return [NSString stringWithFormat:@"0x%016llx", value];
 }
@@ -93,6 +88,7 @@ static NSString *Timestamp(void) {
 }
 
 static void FsyncParentDirectory(NSURL *url) {
+    if (!url) return;
     NSURL *parent = [url URLByDeletingLastPathComponent];
     int fd = open(parent.fileSystemRepresentation, O_RDONLY);
     if (fd >= 0) {
@@ -109,6 +105,7 @@ static BOOL DurableSyncFD(int fd) {
 }
 
 static BOOL DurableAppendLine(NSURL *url, NSString *line) {
+    if (!url) return NO;
     NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
     if (!data) return NO;
     int fd = open(url.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0600);
@@ -149,9 +146,14 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
 @property(nonatomic, readwrite, copy) NSString *lastError;
 @property(nonatomic, readonly) uint64_t capabilities;
 @property(nonatomic, readonly, copy) NSString *profileIdentifier;
+@property(nonatomic, readonly, nullable) NSURL *reportURL;
 - (void)recordAPIEvent:(NSString *)line;
 - (void)emit:(NSString *)line;
-- (BOOL)teardownWithError:(NSError **)error;
+- (BOOL)fail:(NSString *)message code:(NSInteger)code error:(NSError **)error;
+- (BOOL)bootstrapRead64AtAddress:(uint64_t)address value:(uint64_t *)value error:(NSError **)error;
+- (BOOL)publicReadAtAddress:(uint64_t)address output:(void *)output size:(size_t)size error:(NSError **)error;
+- (BOOL)publicWriteAtAddress:(uint64_t)address input:(const void *)input size:(size_t)size error:(NSError **)error;
+- (BOOL)write64AtAddress:(uint64_t)address value:(uint64_t)value error:(NSError **)error;
 - (BOOL)beginBulkReadSessionWithError:(NSError **)error;
 - (BOOL)endBulkReadSessionWithError:(NSError **)error;
 - (BOOL)isBulkReadSessionActive;
@@ -161,6 +163,11 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
 - (void)markStableSocketCarrierANEStopped;
 - (BOOL)closeStableSocketCarrierWithError:(NSError **)error;
 - (BOOL)runBulkProbeWithError:(NSError **)error;
+@end
+
+@interface KRWContext (Continuation)
+- (void)emitSafe:(NSString *)line;
+- (BOOL)teardownWithError:(NSError **)error;
 - (BOOL)runProofWithError:(NSError **)error;
 @end
 
@@ -177,7 +184,7 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
                 loggerCopy(safeLine);
             });
         }
-        if (!_bulkReadBufferedLogging && !_bootstrapBufferedLogging) {
+        if (!_bulkReadBufferedLogging && !_bootstrapBufferedLogging && self.reportURL) {
             DurableAppendLine(self.reportURL, [entry stringByAppendingString:@"\n"]);
         }
     }
@@ -276,9 +283,5 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
         ElapsedMilliseconds(proofStart)]];
     return YES;
 }
-
-/* TODO: Orijinal KRWContext @implementation gövdesindeki initializeWithError:,
- * bootstrapRead64AtAddress:, publicReadAtAddress:, write64AtAddress:,
- * publicWriteAtAddress: ve socketCarrier* metotlarını burada koru. */
 
 @end
