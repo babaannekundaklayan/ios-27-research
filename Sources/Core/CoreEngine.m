@@ -12,49 +12,72 @@
 #import "PanicPrevention.h"
 #import "PerformanceOptimization.h"
 
-static __weak CoreEngine *gActiveCoreEngine = nil;
-static dispatch_queue_t gCoreLogQueue = nil;
+static os_unfair_lock gCoreStateLock = OS_UNFAIR_LOCK_INIT;
 static CoreLogCallback _Nullable gActiveKrwLogCallback = nil;
+static uint64_t gActiveKrwRunToken = 0;
 
-static dispatch_queue_t core_log_queue(void) {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        gCoreLogQueue = dispatch_queue_create("com.research.coreengine.log", DISPATCH_QUEUE_SERIAL);
-    });
-    return gCoreLogQueue;
+static uint64_t next_run_token(void) {
+    os_unfair_lock_lock(&gCoreStateLock);
+    gActiveKrwRunToken += 1;
+    uint64_t token = gActiveKrwRunToken;
+    os_unfair_lock_unlock(&gCoreStateLock);
+    return token;
 }
 
-static void set_active_krw_log_callback(CoreLogCallback _Nullable cb) {
+static void set_active_krw_log_callback(CoreLogCallback _Nullable cb, uint64_t token) {
     CoreLogCallback copied = cb ? [cb copy] : nil;
-    dispatch_sync(core_log_queue(), ^{
+    os_unfair_lock_lock(&gCoreStateLock);
+    if (copied != nil) {
         gActiveKrwLogCallback = copied;
-    });
+        gActiveKrwRunToken = token;
+    } else if (token == 0 || gActiveKrwRunToken == token) {
+        gActiveKrwLogCallback = nil;
+        gActiveKrwRunToken += 1;
+    }
+    os_unfair_lock_unlock(&gCoreStateLock);
 }
 
-static CoreLogCallback _Nullable copy_active_krw_log_callback(void) {
-    __block CoreLogCallback copied = nil;
-    dispatch_sync(core_log_queue(), ^{
-        copied = gActiveKrwLogCallback ? [gActiveKrwLogCallback copy] : nil;
-    });
-    return copied;
+static BOOL copy_active_krw_log_callback(CoreLogCallback _Nullable * _Nonnull outCb, uint64_t * _Nonnull outToken) {
+    os_unfair_lock_lock(&gCoreStateLock);
+    CoreLogCallback cb = gActiveKrwLogCallback ? [gActiveKrwLogCallback copy] : nil;
+    uint64_t token = gActiveKrwRunToken;
+    os_unfair_lock_unlock(&gCoreStateLock);
+
+    if (outCb) *outCb = cb;
+    if (outToken) *outToken = token;
+    return (cb != nil);
+}
+
+static BOOL is_krw_run_token_valid(uint64_t token) {
+    if (token == 0) return NO;
+    os_unfair_lock_lock(&gCoreStateLock);
+    BOOL valid = (gActiveKrwLogCallback != nil && gActiveKrwRunToken == token);
+    os_unfair_lock_unlock(&gCoreStateLock);
+    return valid;
 }
 
 static void core_krw_log_bridge(const char * _Nullable message) {
     if (!message || message[0] == '\0') return;
+
+    CoreLogCallback cb = nil;
+    uint64_t token = 0;
+    if (!copy_active_krw_log_callback(&cb, &token) || !cb) {
+        return;
+    }
+
     NSString *msg = [[NSString alloc] initWithUTF8String:message];
     if (!msg) return;
-
-    CoreLogCallback cb = copy_active_krw_log_callback();
-    if (!cb) return;
-
     NSString *safeMsg = [msg copy];
+
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!is_krw_run_token_valid(token)) return;
         cb(safeMsg);
     });
 }
 
 @interface CoreEngine ()
 @property (nonatomic, assign) int64_t sandboxHandle;
+@property (nonatomic, assign) uint64_t currentRunToken;
 @end
 
 @implementation CoreEngine
@@ -65,6 +88,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     dispatch_once(&onceToken, ^{
         instance = [[CoreEngine alloc] init];
         instance.sandboxHandle = -1;
+        instance.currentRunToken = 0;
     });
     return instance;
 }
@@ -73,7 +97,17 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     return [self sharedEngine];
 }
 
-- (void)emitLog:(CoreLogCallback _Nullable)cb format:(NSString *)fmt, ... {
+- (BOOL)isRunTokenActive:(uint64_t)token {
+    if (token == 0) return NO;
+    os_unfair_lock_lock(&gCoreStateLock);
+    BOOL active = (self.currentRunToken == token);
+    os_unfair_lock_unlock(&gCoreStateLock);
+    return active;
+}
+
+- (void)emitLog:(CoreLogCallback _Nullable)cb
+       runToken:(uint64_t)runToken
+         format:(NSString *)fmt, ... {
     if (!fmt) return;
     va_list args;
     va_start(args, fmt);
@@ -82,11 +116,15 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     if (!msg) return;
 
     NSLog(@"[ObserverCore] %@", msg);
-    if (!cb) return;
+    if (!cb || ![self isRunTokenActive:runToken]) return;
 
     CoreLogCallback copiedCb = [cb copy];
     NSString *safeMsg = [msg copy];
+    __weak typeof(self) weakSelf = self;
+
     dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(self) strongSelf = weakSelf;
+        if (!strongSelf || ![strongSelf isRunTokenActive:runToken]) return;
         copiedCb(safeMsg);
     });
 }
@@ -113,13 +151,13 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     return @"sandbox_extension_consumed";
 }
 
-- (void)logSystemTelemetry:(CoreLogCallback _Nullable)logCallback {
+- (void)logSystemTelemetry:(CoreLogCallback _Nullable)logCallback runToken:(uint64_t)runToken {
     NSString *machine = [self readSysctlString:"hw.machine"];
     NSString *osBuild = [self readSysctlString:"kern.osversion"];
     NSString *osRelease = [self readSysctlString:"kern.osrelease"];
     uint64_t rssMB = po_get_resident_memory_bytes() / (1024 * 1024);
 
-    [self emitLog:logCallback format:@"[Gözlem/0] Cihaz=%@ | Build=%@ | Darwin=%@ | PID=%d | UID=%d | RSS=%llu MB",
+    [self emitLog:logCallback runToken:runToken format:@"[Gözlem/0] Cihaz=%@ | Build=%@ | Darwin=%@ | PID=%d | UID=%d | RSS=%llu MB",
           machine, osBuild, osRelease, getpid(), getuid(), rssMB];
 
     NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"?";
@@ -127,23 +165,27 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     NSString *osStr = [NSString stringWithFormat:@"%ld.%ld.%ld",
                        (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion];
 
-    [self emitLog:logCallback format:@"[Gözlem/Identity] machine=%@ os=%@ build=%@ bundle=%@ pid=%d uid=%d",
+    [self emitLog:logCallback runToken:runToken format:@"[Gözlem/Identity] machine=%@ os=%@ build=%@ bundle=%@ pid=%d uid=%d",
           machine, osStr, osBuild, bundleId, getpid(), getuid()];
 }
 
-- (void)logWorseQueryProbeWithTarget:(NSString * _Nullable)targetPath logCallback:(CoreLogCallback _Nullable)logCallback {
+- (void)logWorseQueryProbeWithTarget:(NSString * _Nullable)targetPath
+                         logCallback:(CoreLogCallback _Nullable)logCallback
+                            runToken:(uint64_t)runToken {
     const char *grpC = se_get_group();
     NSString *grp = grpC ? [NSString stringWithUTF8String:grpC] : @"group.com.research.iosinterface";
     NSURL *groupURL = [[NSFileManager defaultManager]
         containerURLForSecurityApplicationGroupIdentifier:grp];
 
-    [self emitLog:logCallback format:@"[Gözlem/worse_query/Profile] target=%@ group=%@ appGroupURL=%@",
+    [self emitLog:logCallback runToken:runToken format:@"[Gözlem/worse_query/Profile] target=%@ group=%@ appGroupURL=%@",
           targetPath ?: @"/var/mobile",
           grp,
           groupURL ? groupURL.path : @"nil (free-profile expected)"];
 }
 
-- (void)logSandboxProbeWithTag:(NSString *)tag logCallback:(CoreLogCallback _Nullable)logCallback {
+- (void)logSandboxProbeWithTag:(NSString *)tag
+                   logCallback:(CoreLogCallback _Nullable)logCallback
+                      runToken:(uint64_t)runToken {
     NSString *homeDir = NSHomeDirectory() ?: @"";
     NSString *tmpDir = NSTemporaryDirectory() ?: @"";
 
@@ -157,6 +199,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     ];
 
     for (NSString *nsPath in paths) {
+        if (![self isRunTokenActive:runToken]) return;
         if (nsPath.length == 0) continue;
         const char *p = nsPath.UTF8String;
         int accR = access(p, R_OK);
@@ -175,7 +218,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
         int lstRet = lstat(p, &lst);
         int errLst = (lstRet != 0) ? errno : 0;
 
-        [self emitLog:logCallback format:@"[Gözlem/Sandbox/%@] %s -> R=%d(e=%d) W=%d(e=%d) stat=%d(e=%d, mode=0%o) lstat=%d(e=%d)",
+        [self emitLog:logCallback runToken:runToken format:@"[Gözlem/Sandbox/%@] %s -> R=%d(e=%d) W=%d(e=%d) stat=%d(e=%d, mode=0%o) lstat=%d(e=%d)",
               tag, p, accR, errR, accW, errW, stRet, errSt, (stRet == 0 ? st.st_mode : 0), lstRet, errLst];
     }
 }
@@ -186,31 +229,37 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     (void)bootstrapTarPath;
     (void)entitlementsXml;
 
+    uint64_t runToken = next_run_token();
+    os_unfair_lock_lock(&gCoreStateLock);
+    self.currentRunToken = runToken;
+    os_unfair_lock_unlock(&gCoreStateLock);
+
+    CoreLogCallback safeCallback = logCallback ? [logCallback copy] : nil;
+
     po_reset_metrics();
     po_begin_timer("observer_total");
 
-    [self emitLog:logCallback format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif (worse_query + ücretsiz profil)."];
-    [self logSystemTelemetry:logCallback];
+    [self emitLog:safeCallback runToken:runToken format:@"[Gözlem] Salt-okunur davranış ve telemetri modu aktif (worse_query + ücretsiz profil)."];
+    [self logSystemTelemetry:safeCallback runToken:runToken];
 
-    [self emitLog:logCallback format:@"[1/3] Sandbox öncesi erişim ve worse_query profil durumu ölçülüyor..."];
-    [self logSandboxProbeWithTag:@"pre" logCallback:logCallback];
-    [self logWorseQueryProbeWithTarget:@"/var/mobile" logCallback:logCallback];
+    [self emitLog:safeCallback runToken:runToken format:@"[1/3] Sandbox öncesi erişim ve worse_query profil durumu ölçülüyor..."];
+    [self logSandboxProbeWithTag:@"pre" logCallback:safeCallback runToken:runToken];
+    [self logWorseQueryProbeWithTarget:@"/var/mobile" logCallback:safeCallback runToken:runToken];
 
     po_begin_timer("obs_sandbox");
     self.sandboxHandle = se_init("/var/mobile");
     double t1 = po_end_timer_ms("obs_sandbox");
     NSString *handleRole = [self classifySandboxHandle:self.sandboxHandle];
-    [self emitLog:logCallback format:@"[Gözlem/SE] se_init handle=%lld (%@) (%.2f ms).",
+    [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/SE] se_init handle=%lld (%@) (%.2f ms).",
           self.sandboxHandle, handleRole, t1];
 
-    [self emitLog:logCallback format:@"[1/3] Sandbox sonrası erişim durumu ölçülüyor..."];
-    [self logSandboxProbeWithTag:@"post" logCallback:logCallback];
+    [self emitLog:safeCallback runToken:runToken format:@"[1/3] Sandbox sonrası erişim durumu ölçülüyor..."];
+    [self logSandboxProbeWithTag:@"post" logCallback:safeCallback runToken:runToken];
 
     po_begin_timer("obs_driver");
-    [self emitLog:logCallback format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
+    [self emitLog:safeCallback runToken:runToken format:@"[2/3] IOSurface / AGX / Metal yanıtları gözlemleniyor..."];
 
-    gActiveCoreEngine = self;
-    set_active_krw_log_callback(logCallback);
+    set_active_krw_log_callback(safeCallback, runToken);
     krw_set_log_callback(core_krw_log_bridge);
 
     int krwRet = krw_init();
@@ -220,19 +269,19 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     uint64_t span = krw_get_agx_span();
     uint64_t kbase = krw_get_kernel_base();
 
-    [self emitLog:logCallback format:@"[Gözlem/IOKit] krw_init dönüş=%d | GPUVA=0x%llx | Span=0x%llx | KBase=0x%llx (%.2f ms).",
+    [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/IOKit] krw_init dönüş=%d | GPUVA=0x%llx | Span=0x%llx | KBase=0x%llx (%.2f ms).",
           krwRet, rawGpuVa, span, kbase, t2];
 
     if (kbase != 0) {
         uint64_t probeVal = kread64(kbase);
-        [self emitLog:logCallback format:@"[Gözlem/Read64] kread64(0x%llx) -> 0x%llx", kbase, probeVal];
+        [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] kread64(0x%llx) -> 0x%llx", kbase, probeVal];
     } else {
-        [self emitLog:logCallback format:@"[Gözlem/Read64] Geçerli KVA tabanı yakalanmadı; yazma veya proc_t taraması atlandı."];
+        [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] Geçerli KVA tabanı yakalanmadı; yazma veya proc_t taraması atlandı."];
     }
 
     double tTotal = po_end_timer_ms("observer_total");
     uint64_t memMB = po_get_resident_memory_bytes() / (1024 * 1024);
-    [self emitLog:logCallback format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
+    [self emitLog:safeCallback runToken:runToken format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
 
     [self shutdownAndCleanup];
     return YES;
@@ -255,10 +304,15 @@ static void core_krw_log_bridge(const char * _Nullable message) {
 }
 
 - (void)shutdownAndCleanup {
+    uint64_t tokenToInvalidate = 0;
+    os_unfair_lock_lock(&gCoreStateLock);
+    tokenToInvalidate = self.currentRunToken;
+    self.currentRunToken = 0;
+    os_unfair_lock_unlock(&gCoreStateLock);
+
     krw_set_log_callback(NULL);
-    set_active_krw_log_callback(nil);
+    set_active_krw_log_callback(nil, tokenToInvalidate);
     krw_cleanup();
-    gActiveCoreEngine = nil;
 
     if (self.sandboxHandle >= 0) {
         se_release(self.sandboxHandle);
