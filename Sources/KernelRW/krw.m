@@ -18,13 +18,29 @@
 #import <mach/mach.h>
 #import <mach/mach_host.h>
 #import <mach/mach_time.h>
-#import <CommonCrypto/CommonDigest.h>
 #import <sys/mman.h>
+#import <sys/socket.h>
 #import <sys/sysctl.h>
 #import <sys/time.h>
+#import <sys/types.h>
+#import <sys/un.h>
 #import <stdlib.h>
 #import <string.h>
 #import <unistd.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+extern BOOL grab_kernelcache_for(NSString * _Nullable os,
+                                   NSString * _Nullable build,
+                                   NSString * _Nullable machine,
+                                   NSString * _Nullable board,
+                                   NSString * _Nullable outPath) __attribute__((weak_import));
+
+#ifdef __cplusplus
+}
+#endif
 
 static NSString *const KRWErrorDomain = @"com.0xjohnny.krw";
 
@@ -98,6 +114,7 @@ static const NSUInteger kBulkReadPollLimit = 524288;
 static const uint64_t kBulkReadSessionLimitMilliseconds =
     30ULL * 60ULL * 1000ULL;
 static const size_t kObservedWriteBufferLimit = 1U << 20;
+
 
 // The H18 carrier has one native subtype-2 type-1 descriptor in each
 // procedure.  The redirect maps are a common t0/terminal pair at record 9;
