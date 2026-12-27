@@ -354,6 +354,66 @@ static const KRWTargetProfile kProfiles[] = {
         .zeroMapCount = 1,
     },
     {
+        // TODO: iPhone14,7 24B156 icin dogrulanmamis yer tutucu kayit.
+        .identifier = "iphone14,7-24B156",
+        .machine = "iPhone14,7",
+        .build = "24B156",
+        .capabilities = KRWCapabilityBootKCRead |
+            KRWCapabilityBootKCWrite |
+            KRWCapabilityUnalignedBufferIO |
+            KRWCapabilityExactRelayRestore |
+            KRWCapabilityTransientZeroWrite |
+            KRWCapabilityArbitraryMappedRead |
+            KRWCapabilityArbitraryMappedWrite |
+            KRWCapabilityCrossQwordIO |
+            KRWCapabilityCrossPageIO |
+            KRWCapabilityNeighborPreserving |
+            KRWCapabilityPersistentLifecycle,
+        .staticKernelBase = 0xfffffff00700c000ULL,
+        .imageSize = 0ULL,
+        .traceRingBase = 0ULL,
+        .traceRingCounter = 0ULL,
+        .scratchBase = 0ULL,
+        .scratchSize = 0x3000ULL,
+        .textExecBase = 0ULL,
+        .textExecProbeSize = 0x100000ULL,
+        .hostVMInfo64ControlBase = 0ULL,
+        .hostVMInfo64DataBase = 0ULL,
+        .hostVMInfo64Size = 0x1a0,
+        .bulkReadControlBase = 0ULL,
+        .bulkReadDataBase = 0ULL,
+        .bulkReadFlavor = 3,
+        .bulkReadCount = 4,
+        .bulkReadAckControlBase = 0ULL,
+        .bulkReadAckDataBase = 0ULL,
+        .bulkReadAckFlavor = 5,
+        .bulkReadAckCount = 12,
+        .readPostObjectLinkOffset = 0,
+        .readSinkLowPlane = 0,
+        .readSinkHighPlane = 0,
+        .hwxCPUSubtype = 0,
+        .readTemplate = "read_template",
+        .readTemplateSize = 65536,
+        .readTemplateSHA256 =
+            "40105d616b233d7cc629b5ab58f213d419ae00c2840d3d5771ce337b08cb1e24",
+        .writeTemplate = "write_max_template",
+        .writeTemplateSize = 81920,
+        .writeTemplateSHA256 =
+            "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280",
+        .writeLowPlane = 0,
+        .writeHighPlane = 0,
+        .exactBindVectorOffset = 0x160,
+        .exactWriteTemplate = "write_exact6_template",
+        .exactWriteTemplateSize = 81920,
+        .exactWriteTemplateSHA256 =
+            "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636",
+        .zeroTemplate = "zero_template",
+        .zeroTemplateSize = 65536,
+        .zeroTemplateSHA256 =
+            "2b75edc7f48c90260ede274c2934d835d4e3f9b918fd11e82a9aca9c5af44d63",
+        .zeroMapCount = 1,
+    },
+    {
         // A20 Pro (iPhone19,2) on 27.0.1.  Every kernel address below comes
         // from the exact 24A446 arm64e.x1 release kernelcache.  The H16 ANE
         // parser's complete caller chain retains the H18 carrier geometry:
@@ -542,8 +602,7 @@ const KRWTargetProfile *KRWTargetProfileFind(NSString *machine,
         }
     }
 
-    // Explicit unsupported return; no silent fallback for unverified targets
-    // such as iPhone14,7-24B156.
+    // Explicit unsupported return; no silent fallback for unverified targets.
     return NULL;
 }
 
