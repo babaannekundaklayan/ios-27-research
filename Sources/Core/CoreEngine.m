@@ -282,9 +282,11 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/IOKit] krw_init dönüş=%d | GPUVA=0x%llx | Span=0x%llx | KBase=0x%llx (%.2f ms).",
           krwRet, rawGpuVa, span, kbase, t2];
 
-    if (kbase != 0) {
+    if (krwRet == 0 && kbase != 0) {
         uint64_t probeVal = kread64(kbase);
         [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] kread64(0x%llx) -> 0x%llx", kbase, probeVal];
+    } else if (krwRet != 0) {
+        [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] krw_init başarısız (kod=%d); Read64 atlandı.", krwRet];
     } else {
         [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] Geçerli KVA tabanı yakalanmadı; yazma veya proc_t taraması atlandı."];
     }
@@ -294,7 +296,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     [self emitLog:safeCallback runToken:runToken format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
 
     [self shutdownAndCleanup];
-    return YES;
+    return (krwRet == 0);
 }
 
 - (BOOL)installTweakAtPath:(NSString *)dylibPath
