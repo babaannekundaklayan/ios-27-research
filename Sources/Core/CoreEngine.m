@@ -16,6 +16,15 @@ static os_unfair_lock gCoreStateLock = OS_UNFAIR_LOCK_INIT;
 static CoreLogCallback _Nullable gActiveKrwLogCallback = nil;
 static uint64_t gActiveKrwRunToken = 0;
 
+static dispatch_queue_t core_state_barrier_queue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        q = dispatch_queue_create("com.research.coreengine.barrier", DISPATCH_QUEUE_SERIAL);
+    });
+    return q;
+}
+
 static uint64_t next_run_token(void) {
     os_unfair_lock_lock(&gCoreStateLock);
     gActiveKrwRunToken += 1;
@@ -67,11 +76,12 @@ static void core_krw_log_bridge(const char * _Nullable message) {
 
     NSString *msg = [[NSString alloc] initWithUTF8String:message];
     if (!msg) return;
-    NSString *safeMsg = [msg copy];
+    NSString *immutableMsg = [msg copy];
+    CoreLogCallback copiedCb = [cb copy];
 
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!is_krw_run_token_valid(token)) return;
-        cb(safeMsg);
+        copiedCb(immutableMsg);
     });
 }
 
@@ -119,13 +129,13 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     if (!cb || ![self isRunTokenActive:runToken]) return;
 
     CoreLogCallback copiedCb = [cb copy];
-    NSString *safeMsg = [msg copy];
+    NSString *immutableMsg = [msg copy];
     __weak typeof(self) weakSelf = self;
 
     dispatch_async(dispatch_get_main_queue(), ^{
         __strong typeof(self) strongSelf = weakSelf;
         if (!strongSelf || ![strongSelf isRunTokenActive:runToken]) return;
-        copiedCb(safeMsg);
+        copiedCb(immutableMsg);
     });
 }
 
@@ -304,21 +314,23 @@ static void core_krw_log_bridge(const char * _Nullable message) {
 }
 
 - (void)shutdownAndCleanup {
-    uint64_t tokenToInvalidate = 0;
-    os_unfair_lock_lock(&gCoreStateLock);
-    tokenToInvalidate = self.currentRunToken;
-    self.currentRunToken = 0;
-    os_unfair_lock_unlock(&gCoreStateLock);
+    dispatch_sync(core_state_barrier_queue(), ^{
+        uint64_t tokenToInvalidate = 0;
+        os_unfair_lock_lock(&gCoreStateLock);
+        tokenToInvalidate = self.currentRunToken;
+        self.currentRunToken = 0;
+        os_unfair_lock_unlock(&gCoreStateLock);
 
-    krw_set_log_callback(NULL);
-    set_active_krw_log_callback(nil, tokenToInvalidate);
-    krw_cleanup();
+        krw_set_log_callback(NULL);
+        set_active_krw_log_callback(nil, tokenToInvalidate);
+        krw_cleanup();
 
-    if (self.sandboxHandle >= 0) {
-        se_release(self.sandboxHandle);
-        self.sandboxHandle = -1;
-    }
-    pp_safe_cleanup();
+        if (self.sandboxHandle >= 0) {
+            se_release(self.sandboxHandle);
+            self.sandboxHandle = -1;
+        }
+        pp_safe_cleanup();
+    });
 }
 
 @end
