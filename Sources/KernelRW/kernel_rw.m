@@ -108,7 +108,6 @@ bool krw_observer_probe_transport_status(char *status_buf, size_t status_buf_len
             return false;
         }
 
-        // transport.h arayüzünde sharedTransport zorunlu değil; önce sınıf ve temel seçicileri kontrol et
         SEL initSel = NSSelectorFromString(@"initWithError:");
         SEL startSel = NSSelectorFromString(@"startWithError:");
         bool hasInit = [transportCls instancesRespondToSelector:initSel];
@@ -146,11 +145,11 @@ void krw_observer_cleanup(void) {
 }
 
 static bool verify_kernel_va_range(uint64_t kaddr, size_t size) {
-    if (size == 0) return false;
+    if (size == 0 || kaddr > UINT64_MAX - size) return false;
     uint64_t stripped = kaddr | 0x00ff000000000000ULL;
-    if (stripped < 0xfffffe0000000000ULL) return false;
-    if (kaddr > UINT64_MAX - size) return false;
-    return true;
+    bool in_h16_or_arm64e = (stripped >= 0xfffffe0000000000ULL);
+    bool in_legacy_kc = (kaddr >= 0xfffffff000000000ULL);
+    return in_h16_or_arm64e || in_legacy_kc;
 }
 
 int krw_observer_read(uint64_t kaddr, void *uaddr, size_t size) {
@@ -221,9 +220,9 @@ uint64_t krw_observer_get_kernel_slide(void) {
         return g_active_provider.get_kslide(g_active_provider.ctx);
     }
     uint64_t kbase = krw_observer_get_kernel_base();
-    const uint64_t unslid_base = 0xFFFFFFF007004000ULL;
-    if (kbase > unslid_base) {
-        return kbase - unslid_base;
+    const uint64_t unslid_kc_base = 0xFFFFFFF007004000ULL;
+    if (kbase >= unslid_kc_base && kbase < 0xFFFFFFFE00000000ULL) {
+        return kbase - unslid_kc_base;
     }
     return 0;
 }
