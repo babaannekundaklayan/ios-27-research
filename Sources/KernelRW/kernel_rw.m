@@ -755,13 +755,10 @@ static NSArray<NSDictionary *> *scan_mach_and_proc_info_queries(void) {
             @"max_word": [NSString stringWithFormat:@"0x%llx", (unsigned long long)firstObj]
         }];
     }
-
-    int procFlavors[] = {
-    const int procFlavors[] = {
+       const int procFlavors[] = {
         PROC_PIDTASKALLINFO, PROC_PIDTBSDINFO, PROC_PIDTASKINFO,
         PROC_PIDVNODEPATHINFO, PROC_PIDTHREADPATHINFO
     };
-    for (size_t i = 0; i < sizeof(procFlavors) / sizeof(procFlavors[0]); i++) {
     const size_t procFlavorCount = sizeof(procFlavors) / sizeof(procFlavors[0]);
     for (size_t i = 0; i < procFlavorCount; i++) {
         int fl = procFlavors[i];
