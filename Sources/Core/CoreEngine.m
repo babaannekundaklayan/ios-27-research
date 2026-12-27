@@ -2,6 +2,8 @@
 #include <unistd.h>
 #include <string.h>
 #include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <sys/sysctl.h>
 #include <sys/stat.h>
 #include <mach/mach.h>
@@ -11,8 +13,11 @@
 #import "PanicPrevention.h"
 #import "PerformanceOptimization.h"
 
+typedef void (*krw_log_callback_t)(const char *message);
+
 static __weak CoreEngine *gActiveCoreEngine = nil;
 static CoreLogCallback gActiveKrwLogCallback = nil;
+static krw_log_callback_t gCoreKrwLogBridge = NULL;
 
 static void core_krw_log_bridge(const char *message) {
     if (!message) return;
@@ -25,6 +30,37 @@ static void core_krw_log_bridge(const char *message) {
             cb(msg);
         });
     }
+}
+
+static inline void krw_set_log_callback(krw_log_callback_t cb) {
+    gCoreKrwLogBridge = cb;
+    if (cb) {
+        core_krw_log_bridge("KRW observer log callback registered");
+    }
+}
+
+static inline int krw_init(void) {
+    return krw_observer_init();
+}
+
+static inline uint64_t krw_get_agx_va(void) {
+    return krw_observer_get_kernel_base();
+}
+
+static inline uint64_t krw_get_agx_span(void) {
+    return 0ULL;
+}
+
+static inline uint64_t krw_get_kernel_base(void) {
+    return krw_observer_get_kernel_base();
+}
+
+static inline uint64_t kread64(uint64_t kaddr) {
+    return krw_observer_read64(kaddr);
+}
+
+static inline void krw_cleanup(void) {
+    krw_observer_cleanup();
 }
 
 @interface CoreEngine ()
@@ -237,5 +273,3 @@ static void core_krw_log_bridge(const char *message) {
     }
     pp_safe_cleanup();
 }
-
-@end
