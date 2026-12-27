@@ -96,6 +96,9 @@ static int64_t run_worse_query_container_step(NSString *groupId) {
         }
     }
 
+#if __has_include(<xpc/xpc.h>)
+    if (identifier) xpc_release(identifier);
+#endif
     query_free(query);
     dlclose(mgr);
     return outHandle;
