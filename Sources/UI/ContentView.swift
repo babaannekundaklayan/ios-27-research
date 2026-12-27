@@ -193,6 +193,7 @@ struct ContentView: View {
     @State private var logs: [LogEntry] = []
     @State private var phase: ChainPhase = .idle
     @State private var bootstrapPath: String = "/var/mobile/Media/Downloads/bootstrap.tar"
+    @State private var transportModelPath: String = "/var/mobile/Media/Downloads/model.mlmodelc"
     @State private var dylibPath: String = "/var/mobile/Media/Downloads/tweak.dylib"
     @State private var plistPath: String = "/var/mobile/Media/Downloads/tweak.plist"
     @State private var targetPidText: String = "0"
@@ -292,6 +293,24 @@ struct ContentView: View {
                           icon: "shippingbox",
                           placeholder: "/var/mobile/…/bootstrap.tar",
                           text: $bootstrapPath)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("KRWTransport köprüsü")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundColor(Theme.text)
+
+                    PathField(title: "Model yolu (opsiyonel)",
+                              icon: "cpu",
+                              placeholder: "/var/mobile/…/model.mlmodelc",
+                              text: $transportModelPath,
+                              fill: Theme.ink.opacity(0.55))
+
+                    Button("Transport kontrolü çalıştır") { runTransportProbe() }
+                        .buttonStyle(OutlineButtonStyle(tint: Theme.amber, height: 44))
+                        .disabled(isRunning)
+                }
+                .padding(14)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(isOn: $mockProviderEnabled) {
@@ -609,7 +628,28 @@ struct ContentView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: Engine işlemleri
+    // MARK: Engine ve Transport işlemleri
+
+    private func runTransportProbe() {
+        guard let cls = NSClassFromString("KRWTransport") else {
+            appendLog("KRWTransport sınıfı bulunamadı (transport.m target'ta değil).")
+            return
+        }
+        let sharedSel = NSSelectorFromString("sharedTransport")
+        guard cls.responds(to: sharedSel),
+              let unmanaged = cls.perform(sharedSel) else {
+            appendLog("KRWTransport.sharedTransport() çağrılamadı.")
+            return
+        }
+        let transport = unmanaged.takeUnretainedValue()
+        let path = transportModelPath.trimmed
+        if path.isEmpty || !FileManager.default.fileExists(atPath: path) {
+            appendLog("KRWTransport hazır; model dosyası bulunamadı (\(path.isEmpty ? "boş" : path)).")
+            return
+        }
+        appendLog("KRWTransport bulundu; model kontrolü için \(path) doğrulandı.")
+        _ = transport
+    }
 
     private func appendLog(_ message: String) {
         logs.append(LogEntry(message))
