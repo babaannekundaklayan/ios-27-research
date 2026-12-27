@@ -238,6 +238,7 @@ struct ContentView: View {
     @State private var tweakName: String = "tweak"
     @State private var memoryMB: UInt64 = 0
     @State private var mockProviderEnabled: Bool = false
+    @State private var didSyncInitialMockState: Bool = false
 
     @State private var tab: DockTab = .chain
     @State private var installMode: InstallMode = .installOnly
@@ -279,6 +280,7 @@ struct ContentView: View {
         }
         .onAppear {
             mockProviderEnabled = krw_is_mock_provider_enabled()
+            didSyncInitialMockState = true
             refreshMemory()
         }
         .onReceive(ticker) { _ in
@@ -366,6 +368,7 @@ struct ContentView: View {
                     .tint(Theme.amber)
                     .disabled(isRunning)
                     .onChange(of: mockProviderEnabled) { _, enabled in
+                        guard didSyncInitialMockState else { return }
                         krw_set_mock_provider_enabled(enabled)
                         appendLog(enabled
                                   ? "Mock KRW sağlayıcısı açıldı."
@@ -831,8 +834,8 @@ struct DialView: View {
     var body: some View {
         Group {
             if isRunning && !reduceMotion {
-                TimelineView(.periodic(from: Date(), by: 0.04)) { ctx in
-                    gauge(sweep: Int(ctx.date.timeIntervalSinceReferenceDate / 0.04) % Self.tickCount)
+                TimelineView(.periodic(from: Date(), by: 0.1)) { ctx in
+                    gauge(sweep: Int(ctx.date.timeIntervalSinceReferenceDate / 0.1) % Self.tickCount)
                 }
             } else {
                 gauge(sweep: nil)
@@ -899,8 +902,8 @@ struct ChainView: View {
     var body: some View {
         Group {
             if phase == .running && !reduceMotion {
-                TimelineView(.periodic(from: Date(), by: 0.12)) { ctx in
-                    links(lit: Int(ctx.date.timeIntervalSinceReferenceDate / 0.12) % (count + 4))
+                TimelineView(.periodic(from: Date(), by: 0.16)) { ctx in
+                    links(lit: Int(ctx.date.timeIntervalSinceReferenceDate / 0.16) % (count + 4))
                 }
             } else {
                 links(lit: nil)
