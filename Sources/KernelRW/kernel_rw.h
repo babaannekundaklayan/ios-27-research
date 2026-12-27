@@ -1,3 +1,4 @@
+// kernel_rw_3.h
 #ifndef KERNEL_RW_H
 #define KERNEL_RW_H
 
@@ -48,9 +49,12 @@ uint32_t krw_observer_read32(uint64_t kaddr);
 bool krw_observer_write64(uint64_t kaddr, uint64_t value);
 bool krw_observer_write32(uint64_t kaddr, uint32_t value);
 
-/* CoreEngine & RootCheck uyumluluk katmanı (tek tanımlı C ABI) */
+/* CoreEngine & RootCheck uyumluluk katmanı */
 void krw_set_log_callback(krw_log_callback_t _Nullable cb);
 int krw_init(void);
+int krw_deinit(void);
+int krw_kreadbuf(uint64_t address, void * _Nonnull output, size_t size);
+int krw_kwritebuf(uint64_t address, const void * _Nonnull input, size_t size);
 uint64_t krw_get_agx_va(void);
 uint64_t krw_get_agx_span(void);
 uint64_t krw_get_kernel_base(void);
