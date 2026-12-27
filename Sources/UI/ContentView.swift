@@ -735,13 +735,17 @@ struct ContentView: View {
         runner.start(
             bootstrapPath: bootstrapArg,
             onLog: { message in
-                appendLog(message)
+                Task { @MainActor in
+                    appendLog(message)
+                }
             },
             onComplete: { succeeded in
-                appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
-                phase = succeeded ? .success : .failure
-                let generator = UINotificationFeedbackGenerator()
-                generator.notificationOccurred(succeeded ? .success : .error)
+                Task { @MainActor in
+                    appendLog(succeeded ? "Durum: Başarılı" : "Durum: Hata ile durdu")
+                    phase = succeeded ? .success : .failure
+                    let generator = UINotificationFeedbackGenerator()
+                    generator.notificationOccurred(succeeded ? .success : .error)
+                }
             }
         )
     }
