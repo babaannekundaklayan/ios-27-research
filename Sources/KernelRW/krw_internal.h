@@ -12,19 +12,19 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, getter=isStaged) BOOL staged;
 @property(nonatomic, readonly, copy) NSString *lastError;
 
-- (instancetype)initWithLogger:(krw_log_block_t)logger;
+- (instancetype)initWithLogger:(krw_log_block_t _Nullable)logger;
 - (void)setSuppressLogging:(BOOL)suppress;
-- (BOOL)initializeWithError:(NSError **)error;
-- (BOOL)zero64AtAddress:(uint64_t)address error:(NSError **)error;
+- (BOOL)initializeWithError:(NSError * _Nullable * _Nullable)error;
+- (BOOL)zero64AtAddress:(uint64_t)address error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)write64MaxAtAddress:(uint64_t)address
                        value:(uint64_t)value
-                       error:(NSError **)error;
+                       error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)write64AtAddress:(uint64_t)address
                     value:(uint64_t)value
-                    error:(NSError **)error;
+                    error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)read64AtAddress:(uint64_t)address
                    value:(uint64_t * _Nullable)value
-                   error:(NSError **)error;
+                   error:(NSError * _Nullable * _Nullable)error;
 
 @end
 
@@ -41,53 +41,53 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL prefersBulkProof;
 
 - (void)recordAPIEvent:(NSString *)line;
-- (BOOL)teardownWithError:(NSError **)error;
+- (BOOL)teardownWithError:(NSError * _Nullable * _Nullable)error;
 - (BOOL)cleanReadAtAddress:(uint64_t)address
                     output:(void *)output
                       size:(size_t)size
-                     error:(NSError **)error;
-- (BOOL)beginBulkReadSessionWithError:(NSError **)error;
+                     error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)beginBulkReadSessionWithError:(NSError * _Nullable * _Nullable)error;
 - (BOOL)bulkReadAtAddress:(uint64_t)address
                    output:(void *)output
                      size:(size_t)size
-                    error:(NSError **)error;
+                    error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)observedWrite64AtAddress:(uint64_t)address
                            value:(uint64_t)value
-                           error:(NSError **)error;
+                           error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)write64MaxAtAddress:(uint64_t)address
                        value:(uint64_t)value
                   loadResult:(KRWModelLoadResult * _Nullable * _Nullable)loadResult
-                       error:(NSError **)error;
+                       error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)write64ExactAtAddress:(uint64_t)address
                          value:(uint64_t)value
-                         error:(NSError **)error;
+                         error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)observedWriteBufferAtAddress:(uint64_t)address
                                input:(const void *)input
                                 size:(size_t)size
-                               error:(NSError **)error;
-- (BOOL)runBulkProbeWithError:(NSError **)error;
+                               error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)runBulkProbeWithError:(NSError * _Nullable * _Nullable)error;
 - (BOOL)supportsStableSocketCarrier;
 - (BOOL)isStableSocketCarrierActive;
-- (BOOL)openStableSocketCarrierWithError:(NSError **)error;
+- (BOOL)openStableSocketCarrierWithError:(NSError * _Nullable * _Nullable)error;
 - (void)markStableSocketCarrierANEStopped;
 - (BOOL)socketCarrierReadAtAddress:(uint64_t)address
                            output:(void *)output
                              size:(size_t)size
-                            error:(NSError **)error;
+                            error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)socketCarrierWriteAtAddress:(uint64_t)address
                               input:(const void *)input
                                size:(size_t)size
-                              error:(NSError **)error;
-- (BOOL)closeStableSocketCarrierWithError:(NSError **)error;
-- (BOOL)endBulkReadSessionWithError:(NSError **)error;
+                              error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)closeStableSocketCarrierWithError:(NSError * _Nullable * _Nullable)error;
+- (BOOL)endBulkReadSessionWithError:(NSError * _Nullable * _Nullable)error;
 - (BOOL)isBulkReadSessionActive;
 - (BOOL)cleanWriteAtAddress:(uint64_t)address
                       input:(const void *)input
                        size:(size_t)size
-                      error:(NSError **)error;
+                      error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout
-                              error:(NSError **)error;
-- (BOOL)runProofWithError:(NSError **)error;
+                              error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)runProofWithError:(NSError * _Nullable * _Nullable)error;
 
 @end
 
