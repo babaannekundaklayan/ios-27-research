@@ -29,8 +29,7 @@ workflows:
             -quiet \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_IDENTITY="" \
-            OTHER_LDFLAGS="-framework IOKit"
+            CODE_SIGNING_IDENTITY=""
       - name: Package IPA
         script: |
           mkdir -p build/Payload build/ipa_out
