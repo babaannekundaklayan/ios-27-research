@@ -19,31 +19,31 @@ concurrency:
 jobs:
   build-ipa:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-
-      - name: Cache Homebrew & XcodeGen
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/Library/Caches/Homebrew
-            /opt/homebrew/Cellar/xcodegen
-          key: ${{ runner.os }}-xcodegen-v1
+          fetch-depth: 1
 
-      - name: Ensure XcodeGen is installed
+      - name: Select Xcode & Cache XcodeGen
+        uses: actions/cache@v4
+        id: xcodegen-cache
+        with:
+          path: /opt/homebrew/opt/xcodegen
+          key: ${{ runner.os }}-xcodegen-bin-v2
+
+      - name: Install XcodeGen (if missing)
         run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          if [ ! -x /opt/homebrew/bin/xcodegen ]; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           fi
 
       - name: Generate Xcode Project
-        run: xcodegen generate
+        run: xcodegen generate --quiet
 
-      - name: Build iOS Archive (Unsigned for Sideloading)
+      - name: Build iOS Archive (Unsigned)
         run: |
           xcodebuild archive \
             -project iOSResearchInterface.xcodeproj \
@@ -52,6 +52,7 @@ jobs:
             -configuration Release \
             -archivePath build/iOSResearchInterface.xcarchive \
             -derivedDataPath build/DerivedData \
+            -quiet \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY="" \
@@ -68,4 +69,4 @@ jobs:
         with:
           name: iOSResearchInterface-IPA
           path: build/ipa_out/iOSResearchInterface.ipa
-          retention-days: 7
+          retention-days: 3
