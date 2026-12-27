@@ -287,9 +287,6 @@ static void observer_log(NSString *fmt, ...) {
     }
 }
 
-/* =========================================================================
- * DOCUMENTS DISA AKTARIM & PAYLASIM YARDIMCISI (Files + UIActivityViewController)
- * ========================================================================= */
 static UIViewController *find_topmost_view_controller(void) {
     UIWindow *keyWin = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -410,9 +407,6 @@ static NSString *cstr_to_nsstring(const char *s) {
     return s ? [NSString stringWithUTF8String:s] : @"UNKNOWN";
 }
 
-/* =========================================================================
- * SIFIRLAMA / MASKELEME & BILGI SORGUSU TARAYICISI (CVE-2026-132416 Yuzeyi)
- * ========================================================================= */
 #if OBSERVER_INFO_QUERY_AUDIT_ENABLED
 
 static const uint8_t kCanaryByte = 0xAAU;
@@ -945,9 +939,6 @@ static void run_info_query_and_masking_audit(NSMutableDictionary *reportObj, NSM
 }
 #endif
 
-/* =========================================================================
- * ENJEKTE EDILEN MODUL: SurfaceAudit + Focused Diff (sel 0..64 & Registry)
- * ========================================================================= */
 #if OBSERVER_SURFACE_AUDIT_ENABLED
 static void collect_neighbor_classes(io_service_t svc, const io_name_t plane,
                                      NSMutableArray<NSString *> *outNames,
