@@ -20,12 +20,16 @@
 static krw_provider_t g_active_provider = {0};
 static bool g_krw_initialized = false;
 static char g_last_krw_error[512] = {0};
+static krw_log_callback_t g_krw_log_cb = NULL;
 
 static void set_krw_error(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     vsnprintf(g_last_krw_error, sizeof(g_last_krw_error), fmt, args);
     va_end(args);
+    if (g_krw_log_cb) {
+        g_krw_log_cb(g_last_krw_error);
+    }
 }
 
 static void observer_log(NSMutableArray<NSString *> *logs, NSString *fmt, ...) {
@@ -245,6 +249,42 @@ bool krw_observer_write64(uint64_t kaddr, uint64_t value) {
 
 bool krw_observer_write32(uint64_t kaddr, uint32_t value) {
     return krw_observer_write(kaddr, &value, sizeof(value)) == 0;
+}
+
+void krw_set_log_callback(krw_log_callback_t cb) {
+    g_krw_log_cb = cb;
+}
+
+int krw_init(void) {
+    return krw_observer_init();
+}
+
+uint64_t krw_get_agx_va(void) {
+    return 0;
+}
+
+uint64_t krw_get_agx_span(void) {
+    return 0;
+}
+
+uint64_t krw_get_kernel_base(void) {
+    return krw_observer_get_kernel_base();
+}
+
+uint64_t kread64(uint64_t va) {
+    return krw_observer_read64(va);
+}
+
+uint32_t kread32(uint64_t va) {
+    return krw_observer_read32(va);
+}
+
+int kwrite32(uint64_t va, uint32_t val) {
+    return krw_observer_write32(va, val) ? 0 : -1;
+}
+
+void krw_cleanup(void) {
+    krw_observer_cleanup();
 }
 
 static NSString *read_sysctl_string(const char *name) {
