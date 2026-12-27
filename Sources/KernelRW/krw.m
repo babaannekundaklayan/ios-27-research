@@ -1,4 +1,4 @@
-// krw.m (full injected - includes primary @implementation KRWContext)
+// krw.m (full injected - krw_internal.h uyumlu + stub gövde)
 #import "krw_internal.h"
 
 #import "kaslr_slide.h"
@@ -148,6 +148,10 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
     return self;
 }
 
+- (void)setSuppressLogging:(BOOL)suppress {
+    _suppressLogging = suppress;
+}
+
 - (uint64_t)capabilities { return 0; }
 - (NSString *)profileIdentifier { return _profile ? @(_profile->identifier) : @"unknown"; }
 - (NSURL *)reportURL { return nil; }
@@ -229,6 +233,10 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
     return [self fail:@"bootstrapRead64AtAddress stub" code:4 error:error];
 }
 
+- (BOOL)read64AtAddress:(uint64_t)address value:(uint64_t *)value error:(NSError **)error {
+    return [self cleanReadAtAddress:address output:value size:sizeof(*value) error:error];
+}
+
 - (BOOL)cleanReadAtAddress:(uint64_t)address output:(void *)output size:(size_t)size error:(NSError **)error {
     (void)address; (void)output; (void)size;
     return [self fail:@"cleanReadAtAddress stub" code:5 error:error];
@@ -267,7 +275,11 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
     return [self cleanWriteAtAddress:address input:&value size:sizeof(value) error:error];
 }
 
-- (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value loadResult:(uint64_t *)loadResult error:(NSError **)error {
+- (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value error:(NSError **)error {
+    return [self write64MaxAtAddress:address value:value loadResult:NULL error:error];
+}
+
+- (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value loadResult:(KRWModelLoadResult **)loadResult error:(NSError **)error {
     (void)loadResult;
     return [self write64AtAddress:address value:value error:error];
 }
@@ -393,3 +405,10 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
 }
 
 @end
+```[cite: 14, 15]
+
+<ElicitationsGroup message="Bir sonraki adımda hangisini doğrulayalım?">
+  <Elicitation label="target_profile.m'yi paylaş" query="target_profile.m dosyasını paylaşıyorum; iPhone14,7 24B156 profilinin soket ve yetenek bayraklarını kontrol et."/>
+  <Elicitation label="krw-load-journal.txt oku" query="krw-load-journal.txt içeriğini kontrol edip ANE veya taşıyıcı tarafındaki ilk hatayı bulalım."/>
+  <Elicitation label="Orijinal krw gövdesini taşı" query="Orijinal krw.m gövdesini stub yerine taşırken dikkat etmem gereken metot listesi nedir?"/>
+</ElicitationsGroup>
