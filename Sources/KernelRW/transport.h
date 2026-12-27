@@ -1,3 +1,4 @@
+// transport.h
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -19,12 +20,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(nonatomic, readonly) unsigned int qos;
 
-- (BOOL)startWithError:(NSError **)error;
+- (BOOL)startWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable KRWModelLoadResult *)loadModelData:(NSData *)data
                                            tag:(NSString *)tag
-                                         error:(NSError **)error;
+                                         error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)acknowledgeObservedLoadResult:(KRWModelLoadResult *)result
-                                error:(NSError **)error;
+                                error:(NSError * _Nullable * _Nullable)error;
 - (void)beginBufferedJournal;
 - (void)endBufferedJournal;
 - (void)beginBatchedJournal;
@@ -32,7 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)endBatchedJournal;
 - (void)setStopReadRetriesAfterObservedStore:(BOOL)enabled;
 - (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout
-                                 error:(NSError **)error;
+                                 error:(NSError * _Nullable * _Nullable)error;
 
 @end
 
