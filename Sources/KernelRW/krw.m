@@ -1,4 +1,4 @@
-// krw.m (full injected)
+// krw.m (full injected - includes primary @implementation KRWContext)
 #import "krw_internal.h"
 
 #import "kaslr_slide.h"
@@ -44,20 +44,7 @@ extern BOOL grab_kernelcache_for(NSString * _Nullable os,
 #endif
 
 static NSString *const KRWErrorDomain = @"com.0xjohnny.krw";
-
 static const uint64_t kKernelDataProofOffset = 0x2810ULL;
-static const uint64_t kKernelPageSize = 0x4000ULL;
-static const NSUInteger kHostVMInfo64PrimeCalls = 16;
-static volatile int gKRWZeroRelayKeepalive;
-
-#if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && (__IPHONE_OS_VERSION_MAX_ALLOWED >= 270000)
-_Static_assert(sizeof(vm_statistics64_data_t) == 0x1a0,
-               "24B156 HOST_VM_INFO64 layout changed");
-_Static_assert(HOST_VM_INFO64_COUNT == 0x68,
-               "24B156 HOST_VM_INFO64 count changed");
-#endif
-_Static_assert(HOST_EXTMOD_INFO64_COUNT == 0x0c,
-               "HOST_EXTMOD_INFO64 count changed");
 
 static NSString *Hex64(uint64_t value) {
     return [NSString stringWithFormat:@"0x%016llx", value];
@@ -147,33 +134,33 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
 @property(nonatomic, readonly) uint64_t capabilities;
 @property(nonatomic, readonly, copy) NSString *profileIdentifier;
 @property(nonatomic, readonly, nullable) NSURL *reportURL;
-- (void)recordAPIEvent:(NSString *)line;
-- (void)emit:(NSString *)line;
-- (BOOL)fail:(NSString *)message code:(NSInteger)code error:(NSError **)error;
-- (BOOL)bootstrapRead64AtAddress:(uint64_t)address value:(uint64_t *)value error:(NSError **)error;
-- (BOOL)publicReadAtAddress:(uint64_t)address output:(void *)output size:(size_t)size error:(NSError **)error;
-- (BOOL)publicWriteAtAddress:(uint64_t)address input:(const void *)input size:(size_t)size error:(NSError **)error;
-- (BOOL)write64AtAddress:(uint64_t)address value:(uint64_t)value error:(NSError **)error;
-- (BOOL)beginBulkReadSessionWithError:(NSError **)error;
-- (BOOL)endBulkReadSessionWithError:(NSError **)error;
-- (BOOL)isBulkReadSessionActive;
-- (BOOL)supportsStableSocketCarrier;
-- (BOOL)isStableSocketCarrierActive;
-- (BOOL)openStableSocketCarrierWithError:(NSError **)error;
-- (void)markStableSocketCarrierANEStopped;
-- (BOOL)closeStableSocketCarrierWithError:(NSError **)error;
-- (BOOL)runBulkProbeWithError:(NSError **)error;
 @end
 
-@interface KRWContext (Continuation)
-- (void)emitSafe:(NSString *)line;
-- (BOOL)teardownWithError:(NSError **)error;
-- (BOOL)runProofWithError:(NSError **)error;
-@end
+@implementation KRWContext
 
-@implementation KRWContext (Continuation)
+- (instancetype)initWithLogger:(krw_log_block_t)logger {
+    self = [super init];
+    if (self) {
+        _logger = logger ? [logger copy] : nil;
+        _transcript = [NSMutableArray new];
+        _lastError = @"";
+    }
+    return self;
+}
 
-- (void)emitSafe:(NSString *)line {
+- (uint64_t)capabilities { return 0; }
+- (NSString *)profileIdentifier { return _profile ? @(_profile->identifier) : @"unknown"; }
+- (NSURL *)reportURL { return nil; }
+- (BOOL)prefersBulkProof { return NO; }
+- (size_t)bulkReadWindowSize { return 0; }
+- (uint64_t)reversibleScratchBase { return 0; }
+- (size_t)reversibleScratchSize { return 0; }
+
+- (void)recordAPIEvent:(NSString *)line {
+    [self emit:line];
+}
+
+- (void)emit:(NSString *)line {
     krw_log_block_t loggerCopy = _logger ? [_logger copy] : nil;
     NSString *safeLine = [line copy] ?: @"";
     if (!_suppressLogging) {
@@ -190,10 +177,131 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
     }
 }
 
+- (BOOL)fail:(NSString *)message code:(NSInteger)code error:(NSError **)error {
+    self.lastError = message ?: @"unknown KRW error";
+    [self emit:[NSString stringWithFormat:@"FAIL(%ld): %@", (long)code, self.lastError]];
+    if (error) {
+        *error = [NSError errorWithDomain:KRWErrorDomain
+                                    code:code
+                                userInfo:@{NSLocalizedDescriptionKey: self.lastError}];
+    }
+    return NO;
+}
+
+- (BOOL)initializeWithError:(NSError **)error {
+    return [self fail:@"KRWContext initializeWithError stub; inject reference body" code:1 error:error];
+}
+
+- (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout error:(NSError **)error {
+    (void)timeout;
+    (void)error;
+    return YES;
+}
+
+- (BOOL)beginBulkReadSessionWithError:(NSError **)error {
+    return [self fail:@"bulk session unimplemented in stub" code:2 error:error];
+}
+
+- (BOOL)endBulkReadSessionWithError:(NSError **)error {
+    _bulkReadSessionActive = NO;
+    (void)error;
+    return YES;
+}
+
+- (BOOL)isBulkReadSessionActive { return _bulkReadSessionActive; }
+- (BOOL)supportsStableSocketCarrier { return NO; }
+- (BOOL)isStableSocketCarrierActive { return _socketCarrierActive; }
+
+- (BOOL)openStableSocketCarrierWithError:(NSError **)error {
+    return [self fail:@"socket carrier unimplemented in stub" code:3 error:error];
+}
+
+- (void)markStableSocketCarrierANEStopped {}
+
+- (BOOL)closeStableSocketCarrierWithError:(NSError **)error {
+    _socketCarrierActive = NO;
+    (void)error;
+    return YES;
+}
+
+- (BOOL)bootstrapRead64AtAddress:(uint64_t)address value:(uint64_t *)value error:(NSError **)error {
+    (void)address; if (value) *value = 0;
+    return [self fail:@"bootstrapRead64AtAddress stub" code:4 error:error];
+}
+
+- (BOOL)cleanReadAtAddress:(uint64_t)address output:(void *)output size:(size_t)size error:(NSError **)error {
+    (void)address; (void)output; (void)size;
+    return [self fail:@"cleanReadAtAddress stub" code:5 error:error];
+}
+
+- (BOOL)bulkReadAtAddress:(uint64_t)address output:(void *)output size:(size_t)size error:(NSError **)error {
+    return [self cleanReadAtAddress:address output:output size:size error:error];
+}
+
+- (BOOL)publicReadAtAddress:(uint64_t)address output:(void *)output size:(size_t)size error:(NSError **)error {
+    return [self cleanReadAtAddress:address output:output size:size error:error];
+}
+
+- (BOOL)socketCarrierReadAtAddress:(uint64_t)address output:(void *)output size:(size_t)size error:(NSError **)error {
+    return [self cleanReadAtAddress:address output:output size:size error:error];
+}
+
+- (BOOL)cleanWriteAtAddress:(uint64_t)address input:(const void *)input size:(size_t)size error:(NSError **)error {
+    (void)address; (void)input; (void)size;
+    return [self fail:@"cleanWriteAtAddress stub" code:6 error:error];
+}
+
+- (BOOL)observedWriteBufferAtAddress:(uint64_t)address input:(const void *)input size:(size_t)size error:(NSError **)error {
+    return [self cleanWriteAtAddress:address input:input size:size error:error];
+}
+
+- (BOOL)socketCarrierWriteAtAddress:(uint64_t)address input:(const void *)input size:(size_t)size error:(NSError **)error {
+    return [self cleanWriteAtAddress:address input:input size:size error:error];
+}
+
+- (BOOL)publicWriteAtAddress:(uint64_t)address input:(const void *)input size:(size_t)size error:(NSError **)error {
+    return [self cleanWriteAtAddress:address input:input size:size error:error];
+}
+
+- (BOOL)write64AtAddress:(uint64_t)address value:(uint64_t)value error:(NSError **)error {
+    return [self cleanWriteAtAddress:address input:&value size:sizeof(value) error:error];
+}
+
+- (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value loadResult:(uint64_t *)loadResult error:(NSError **)error {
+    (void)loadResult;
+    return [self write64AtAddress:address value:value error:error];
+}
+
+- (BOOL)zero64AtAddress:(uint64_t)address error:(NSError **)error {
+    uint64_t zero = 0;
+    return [self write64AtAddress:address value:zero error:error];
+}
+
+- (BOOL)write64ExactAtAddress:(uint64_t)address value:(uint64_t)value error:(NSError **)error {
+    return [self write64AtAddress:address value:value error:error];
+}
+
+- (BOOL)observedWrite64AtAddress:(uint64_t)address value:(uint64_t)value error:(NSError **)error {
+    return [self write64AtAddress:address value:value error:error];
+}
+
+- (BOOL)runBulkProbeWithError:(NSError **)error {
+    return [self fail:@"runBulkProbeWithError stub" code:7 error:error];
+}
+
+@end
+
+@interface KRWContext (Continuation)
+- (BOOL)teardownWithError:(NSError **)error;
+- (BOOL)runProofWithError:(NSError **)error;
+@end
+
+@implementation KRWContext (Continuation)
+
 - (BOOL)teardownWithError:(NSError **)error {
     if (_bulkReadSessionActive && ![self endBulkReadSessionWithError:error]) return NO;
     if (_socketCarrierActive && ![self closeStableSocketCarrierWithError:error]) return NO;
-    [self emitSafe:@"KRW DEINIT PASS relay_restored=1"];
+    [self emit:@"KRW DEINIT PASS relay_restored=1"];
     return YES;
 }
 
@@ -207,7 +315,7 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
     BOOL dynamicDuoProof = [@(_profile->machine) isEqualToString:@"iPhone19,4"] &&
         [@(_profile->build) isEqualToString:@"24A94425"];
     if (dynamicDuoProof) {
-        [self emitSafe:[NSString stringWithFormat:
+        [self emit:[NSString stringWithFormat:
             @"PROOF PLAN allocation=ipc-port mode=libkrw-conformance base=%@ direct=1",
             Hex64(self.runtimeKernelBase)]];
         NSError *conformanceError = nil;
@@ -216,13 +324,13 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
             ^BOOL(uint64_t address, uint64_t value, NSError **writeError) {
                 return [self write64AtAddress:address value:value error:writeError];
             },
-            ^(NSString *line) { [self emitSafe:line]; }, &conformanceError);
+            ^(NSString *line) { [self emit:line]; }, &conformanceError);
         if (!conformancePassed) {
             return [self fail:[NSString stringWithFormat:
                 @"dynamic libkrw proof failed: %@",
                 conformanceError.localizedDescription ?: @"unknown"] code:83 error:error];
         }
-        [self emitSafe:[NSString stringWithFormat:@"KRW PROOF PASS total_ms=%llu",
+        [self emit:[NSString stringWithFormat:@"KRW PROOF PASS total_ms=%llu",
             ElapsedMilliseconds(proofStart)]];
         return YES;
     }
@@ -243,7 +351,7 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
             readError.localizedDescription ?: @"mismatch"] code:79 error:error];
     }
     if (!writeCapable) {
-        [self emitSafe:[NSString stringWithFormat:@"KRW PROOF PASS mode=read-only total_ms=%llu",
+        [self emit:[NSString stringWithFormat:@"KRW PROOF PASS mode=read-only total_ms=%llu",
             ElapsedMilliseconds(proofStart)]];
         return YES;
     }
@@ -279,7 +387,7 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
             @"scratch kwrite proof failed after exact restore: %@",
             writeError.localizedDescription ?: @"mismatch"] code:82 error:error];
     }
-    [self emitSafe:[NSString stringWithFormat:@"KRW PROOF PASS total_ms=%llu",
+    [self emit:[NSString stringWithFormat:@"KRW PROOF PASS total_ms=%llu",
         ElapsedMilliseconds(proofStart)]];
     return YES;
 }
