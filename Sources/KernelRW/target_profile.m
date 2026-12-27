@@ -530,6 +530,10 @@ static const KRWTargetProfile kProfiles[] = {
 
 const KRWTargetProfile *KRWTargetProfileFind(NSString *machine,
                                              NSString *build) {
+    if (!machine || !build) {
+        return NULL;
+    }
+
     for (size_t i = 0; i < sizeof(kProfiles) / sizeof(kProfiles[0]); ++i) {
         const KRWTargetProfile *profile = &kProfiles[i];
         if ([machine isEqualToString:@(profile->machine)] &&
@@ -537,6 +541,9 @@ const KRWTargetProfile *KRWTargetProfileFind(NSString *machine,
             return profile;
         }
     }
+
+    // Explicit unsupported return; no silent fallback for unverified targets
+    // such as iPhone14,7-24B156.
     return NULL;
 }
 
