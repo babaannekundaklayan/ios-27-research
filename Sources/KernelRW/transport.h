@@ -3,6 +3,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class KRWModelUnloadTicket;
+
 @interface KRWModelLoadResult : NSObject
 @property(nonatomic) BOOL loaded;
 @property(nonatomic) BOOL exceptionRaised;
@@ -14,6 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *modelFilename;
 @property(nonatomic, copy) NSString *errorChain;
 @property(nonatomic, strong, nullable) NSError *loadError;
+@property(nonatomic, strong, nullable, readonly) KRWModelUnloadTicket *unloadTicket;
 @end
 
 @interface KRWTransport : NSObject
@@ -34,6 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)endBatchedJournal;
 - (void)setStopReadRetriesAfterObservedStore:(BOOL)enabled;
 - (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout
+                                 error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)waitForLoadCapacityWithTimeout:(NSTimeInterval)timeout
                                  error:(NSError * _Nullable * _Nullable)error;
 
 @end
