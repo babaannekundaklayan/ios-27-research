@@ -1,4 +1,4 @@
-// krw.m (full injected - krw_internal.h uyumlu + stub gövde)
+// krw.m (full injected - krw_internal.h uyumlu + iPhone14,7 telemetri/mock bağlantısı)
 #import "krw_internal.h"
 
 #import "kaslr_slide.h"
@@ -38,6 +38,8 @@ extern BOOL grab_kernelcache_for(NSString * _Nullable os,
                                    NSString * _Nullable machine,
                                    NSString * _Nullable board,
                                    NSString * _Nullable outPath) __attribute__((weak_import));
+
+extern BOOL krw_is_mock_provider_enabled(void) __attribute__((weak_import));
 
 #ifdef __cplusplus
 }
@@ -153,7 +155,7 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
 }
 
 - (uint64_t)capabilities { return 0; }
-- (NSString *)profileIdentifier { return _profile ? @(_profile->identifier) : @"unknown"; }
+- (NSString *)profileIdentifier { return _profile ? @(_profile->identifier) : @"iPhone14,7-fallback"; }
 - (NSURL *)reportURL { return nil; }
 - (BOOL)prefersBulkProof { return NO; }
 - (size_t)bulkReadWindowSize { return 0; }
@@ -192,8 +194,64 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
     return NO;
 }
 
+- (BOOL)resolveTargetProfileForCurrentDevice {
+    char machineBuf[64] = {0};
+    size_t len = sizeof(machineBuf);
+    if (sysctlbyname("hw.machine", machineBuf, &len, NULL, 0) != 0) {
+        machineBuf[0] = '\0';
+    }
+    char buildBuf[64] = {0};
+    len = sizeof(buildBuf);
+    if (sysctlbyname("kern.osversion", buildBuf, &len, NULL, 0) != 0) {
+        buildBuf[0] = '\0';
+    }
+    BOOL isTarget = (strcmp(machineBuf, "iPhone14,7") == 0 && strcmp(buildBuf, "24B156") == 0);
+    [self emit:[NSString stringWithFormat:
+        @"KRW profile probe machine=%s build=%s matched_target=%d",
+        machineBuf[0] ? machineBuf : "unknown",
+        buildBuf[0] ? buildBuf : "unknown",
+        isTarget ? 1 : 0]];
+    return (machineBuf[0] != '\0');
+}
+
 - (BOOL)initializeWithError:(NSError **)error {
-    return [self fail:@"KRWContext initializeWithError stub; inject reference body" code:1 error:error];
+    uint64_t startTicks = mach_absolute_time();
+    self.ready = NO;
+    self.staged = NO;
+
+    [self resolveTargetProfileForCurrentDevice];
+
+    BOOL mockEnabled = (krw_is_mock_provider_enabled != NULL) ? krw_is_mock_provider_enabled() : NO;
+    if (mockEnabled) {
+        self.slide = 0;
+        self.runtimeKernelBase = 0xfffffff007004000ULL;
+        self.scratchAddress = 0;
+        self.ready = YES;
+        [self emit:[NSString stringWithFormat:
+            @"KRW INIT mock_provider=1 base=%@ elapsed_ms=%llu",
+            Hex64(self.runtimeKernelBase), ElapsedMilliseconds(startTicks)]];
+        return YES;
+    }
+
+    if (!_transport) {
+        _transport = [KRWTransport respondsToSelector:@selector(sharedTransport)]
+            ? [KRWTransport performSelector:@selector(sharedTransport)]
+            : nil;
+    }
+
+    self.slide = 0;
+    self.runtimeKernelBase = 0;
+    self.scratchAddress = 0;
+
+    if (!_transport) {
+        return [self fail:@"KRWTransport bulunamadı; gerçek taşıyıcı bağlı değil (stub kaldırıldı)"
+                     code:KRWStatusPrimitiveFailed
+                    error:error];
+    }
+
+    return [self fail:@"KRWContext taşıyıcı hazır değil; iPhone14,7/24B156 read/write arka ucu bağlı değil"
+                 code:KRWStatusPrimitiveFailed
+                error:error];
 }
 
 - (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout error:(NSError **)error {
@@ -405,4 +463,3 @@ static BOOL DurableAppendLine(NSURL *url, NSString *line) {
 }
 
 @end
-
