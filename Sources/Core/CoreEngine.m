@@ -12,6 +12,8 @@
 #import "PanicPrevention.h"
 #import "PerformanceOptimization.h"
 
+extern NSString *krw_last_error(void);
+
 static os_unfair_lock gCoreStateLock = OS_UNFAIR_LOCK_INIT;
 static CoreLogCallback _Nullable gActiveKrwLogCallback = nil;
 static uint64_t gActiveKrwRunToken = 0;
@@ -137,6 +139,17 @@ static void core_krw_log_bridge(const char * _Nullable message) {
         if (!strongSelf || ![strongSelf isRunTokenActive:runToken] || !capturedCb || !capturedMsg) return;
         capturedCb(capturedMsg);
     });
+}
+
+- (void)flushMainQueueLogsBestEffort {
+    if ([NSThread isMainThread]) {
+        return;
+    }
+    dispatch_semaphore_t sema = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        dispatch_semaphore_signal(sema);
+    });
+    dispatch_semaphore_wait(sema, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)));
 }
 
 - (NSString *)readSysctlString:(const char *)name {
@@ -282,6 +295,9 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/IOKit] krw_init dönüş=%d | GPUVA=0x%llx | Span=0x%llx | KBase=0x%llx (%.2f ms).",
           krwRet, rawGpuVa, span, kbase, t2];
 
+    [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/KRW] krw_init=%d lastError=%@",
+          krwRet, krw_last_error() ?: @""];
+
     if (krwRet == 0 && kbase != 0) {
         uint64_t probeVal = kread64(kbase);
         [self emitLog:safeCallback runToken:runToken format:@"[Gözlem/Read64] kread64(0x%llx) -> 0x%llx", kbase, probeVal];
@@ -295,6 +311,7 @@ static void core_krw_log_bridge(const char * _Nullable message) {
     uint64_t memMB = po_get_resident_memory_bytes() / (1024 * 1024);
     [self emitLog:safeCallback runToken:runToken format:@"[3/3] Gözlem turu tamamlandı (Toplam: %.2f ms | RSS: %llu MB).", tTotal, memMB];
 
+    [self flushMainQueueLogsBestEffort];
     [self shutdownAndCleanup];
     return (krwRet == 0);
 }
